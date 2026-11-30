@@ -6,6 +6,7 @@ https://github.com/visualcrossing/Languages/blob/main/src/en.csv
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from functools import lru_cache
@@ -133,7 +134,7 @@ class LayerPlan:
     approximations: tuple[str, ...] = ()
 
 
-def city_is_day(timezone_name: str | None, days: list, *, now: datetime | None = None) -> bool | None:
+def city_is_day(timezone_name: str | None, days: Sequence, *, now: datetime | None = None) -> bool | None:
     """Use the city's current local date and sun times; leave unknown data unknown."""
     moment = now or datetime.now(UTC)
     timestamp = moment.timestamp()

@@ -4,6 +4,7 @@ import json
 import math
 import os
 import time
+from collections.abc import Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
@@ -189,7 +190,7 @@ def normalize(data: dict) -> WeatherData:
     )
 
 
-def filter_alerts(alerts: list[Alert], ignored_words: list[str]) -> list[Alert]:
+def filter_alerts(alerts: Sequence[Alert], ignored_words: list[str]) -> list[Alert]:
     words = [word.casefold().strip() for word in ignored_words if word.strip()]
     return [
         alert

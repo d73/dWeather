@@ -1,11 +1,15 @@
 """Validated JSON preferences, written atomically."""
 
+import contextlib
 import json
+import os
 import shutil
+import threading
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from dweather.fsutil import atomic_write
+from dweather.fsutil import atomic_write, file_identity, file_stamp
 from dweather.models import City
 
 
@@ -78,6 +82,83 @@ class FutureConfigVersion(ValueError):
     """A newer app wrote settings this version cannot safely change."""
 
 
+@dataclass(frozen=True)
+class ConfigSnapshot:
+    _config: Config | None = field(default=None, repr=False)
+    mtime_ns: int | None = None
+    invalid: bool = False
+    future_version: str | None = None
+    idle_minutes: int | None = 60
+    background_enabled: bool | None = False
+
+    def config(self) -> Config:
+        if self.future_version is not None:
+            raise FutureConfigVersion(self.future_version)
+        return deepcopy(self._config) if self._config is not None else Config()
+
+
+_snapshot_lock = threading.Lock()
+_cached_snapshot: tuple[Path, tuple[int, ...], ConfigSnapshot] | None = None
+
+
+def _decode_snapshot(data, mtime_ns: int) -> ConfigSnapshot:
+    # Idle policy has historically accepted valid flags from otherwise invalid settings.
+    timeout = enabled = None
+    if isinstance(data, dict):
+        minutes = data.get("idle_shutdown_minutes", 60)
+        if type(minutes) is int and (minutes == 0 or 5 <= minutes <= 1440):
+            timeout = minutes
+        refresh = data.get("background_refresh", False)
+        notifications = data.get("warning_notifications", False)
+        if type(refresh) is bool and type(notifications) is bool:
+            enabled = refresh or notifications
+    try:
+        config, _ = _decode_config(data)
+        return ConfigSnapshot(config, mtime_ns, idle_minutes=timeout, background_enabled=enabled)
+    except FutureConfigVersion as exc:
+        return ConfigSnapshot(
+            mtime_ns=mtime_ns, future_version=str(exc), idle_minutes=timeout, background_enabled=enabled,
+        )
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return ConfigSnapshot(mtime_ns=mtime_ns, invalid=True, idle_minutes=timeout, background_enabled=enabled)
+
+
+def read_config_snapshot(path: Path) -> ConfigSnapshot:
+    """Read and validate the file once per identity, keeping the cached config private."""
+    global _cached_snapshot
+    path = path.resolve()
+    with _snapshot_lock:
+        try:
+            stamp = file_stamp(path.stat())
+            if _cached_snapshot is not None and _cached_snapshot[:2] == (path, stamp):
+                return _cached_snapshot[2]
+            with path.open(encoding="utf-8") as source:
+                opened = os.fstat(source.fileno())
+                try:
+                    snapshot = _decode_snapshot(json.load(source), opened.st_mtime_ns)
+                except ValueError:
+                    snapshot = _decode_snapshot(None, opened.st_mtime_ns)
+                unchanged = file_stamp(opened) == file_stamp(os.fstat(source.fileno()))
+            _cached_snapshot = None
+            if unchanged and file_identity(opened) == stamp[:4]:
+                # Windows can report different ctimes for a handle and its path.
+                with contextlib.suppress(OSError):
+                    if stamp == file_stamp(path.stat()):
+                        _cached_snapshot = (path, stamp, snapshot)
+            return snapshot
+        except FileNotFoundError:
+            _cached_snapshot = None
+            return ConfigSnapshot()
+
+
+def _invalidate_snapshot(path: Path) -> None:
+    global _cached_snapshot
+    path = path.resolve()
+    with _snapshot_lock:
+        if _cached_snapshot is not None and _cached_snapshot[0] == path:
+            _cached_snapshot = None
+
+
 def _migrate_v0(data: dict) -> dict:
     migrated = dict(data)
     migrated.pop("font", None)
@@ -122,33 +203,33 @@ def _decode_config(data: dict) -> tuple[Config, int]:
 
 def load_config(path: Path, *, repair: bool = False) -> Config:
     """Read without writes by default; migration and recovery happen at startup."""
+    if not repair:
+        return read_config_snapshot(path).config()
     if not path.exists():
         return Config()
     try:
         config, original_version = _decode_config(json.loads(path.read_text(encoding="utf-8")))
-        if repair and original_version == 0:
+        if original_version == 0:
             shutil.copy2(path, _backup_path(path, ".premigration"))
             save_config(path, config, backup_legacy=False)
         return config
     except FutureConfigVersion:
         raise
     except (ValueError, TypeError, KeyError, AttributeError):
-        if repair:
-            path.replace(_backup_path(path, ".bad"))
+        path.replace(_backup_path(path, ".bad"))
+        _invalidate_snapshot(path)
         return Config()
 
 
 def config_is_invalid(path: Path) -> bool:
     """Inspect configuration without modifying it; future versions remain errors."""
     try:
-        _decode_config(json.loads(path.read_text(encoding="utf-8")))
-        return False
-    except FileNotFoundError:
-        return False
-    except FutureConfigVersion:
-        raise
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        snapshot = read_config_snapshot(path)
+    except OSError:
         return True
+    if snapshot.future_version is not None:
+        raise FutureConfigVersion(snapshot.future_version)
+    return snapshot.invalid
 
 
 def save_config(path: Path, config: Config, *, backup_legacy: bool = True) -> None:
@@ -164,3 +245,4 @@ def save_config(path: Path, config: Config, *, backup_legacy: bool = True) -> No
             shutil.copy2(path, _backup_path(path, ".premigration"))
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n")
+    _invalidate_snapshot(path)

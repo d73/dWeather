@@ -3,7 +3,6 @@
 import contextlib
 import hashlib
 import json
-import os
 import shutil
 import threading
 import time
@@ -11,11 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from dweather.fsutil import atomic_write
-
-
-def _file_identity(stat: os.stat_result) -> tuple[int, int, int, int]:
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+from dweather.fsutil import atomic_write, file_identity, file_stamp
 
 
 @dataclass(frozen=True)
@@ -37,6 +32,8 @@ class Cache:
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._validated_files: dict[str, tuple[Path, tuple[int, int, int, int], int]] = {}
+        self._normalized: dict[str, tuple[Path, tuple[int, ...], CacheEntry | None]] = {}
+        self._normalization_lock = threading.Lock()
 
     def lock_for(self, key: str) -> threading.Lock:
         with self._locks_guard:
@@ -46,18 +43,60 @@ class Cache:
         return self.directory / (hashlib.sha256(key.encode()).hexdigest() + ".json")
 
     def get(self, key: str, now: float | None = None, *, ttl_seconds: int | None = None) -> CacheEntry | None:
-        ttl = self.ttl_seconds if ttl_seconds is None else ttl_seconds
         try:
-            payload = json.loads(self._path(key).read_text(encoding="utf-8"))
+            entry = self._read(self._path(key))
+        except OSError:
+            return None
+        return self._with_freshness(entry, now, ttl_seconds)
+
+    def get_normalized(self, key: str, normalize, *, ttl_seconds: int | None = None) -> CacheEntry | None:
+        """Memoize deterministic forecast data; evaluate freshness for each read."""
+        with self._normalization_lock:
+            try:
+                path = self._path(key).resolve()
+                stamp = file_stamp(path.stat())
+            except OSError:
+                self._normalized.pop(key, None)
+                return None
+            cached = self._normalized.get(key)
+            if cached is not None and cached[:2] == (path, stamp):
+                entry = cached[2]
+            else:
+                self._normalized.pop(key, None)
+                try:
+                    entry = self._read(path)
+                except OSError:
+                    return None
+                if entry is not None:
+                    try:
+                        entry = CacheEntry(normalize(entry.data), entry.updated_at, False)
+                    except (KeyError, TypeError, ValueError):
+                        entry = None
+                with contextlib.suppress(OSError):
+                    if stamp == file_stamp(path.stat()):
+                        self._normalized[key] = (path, stamp, entry)
+        return self._with_freshness(entry, None, ttl_seconds)
+
+    def _with_freshness(
+        self, entry: CacheEntry | None, now: float | None, ttl_seconds: int | None
+    ) -> CacheEntry | None:
+        if entry is None:
+            return None
+        ttl = self.ttl_seconds if ttl_seconds is None else ttl_seconds
+        stale = (time.time() if now is None else now) - entry.updated_at >= ttl
+        return CacheEntry(entry.data, entry.updated_at, stale, entry.error)
+
+    @staticmethod
+    def _read(path: Path) -> CacheEntry | None:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
             if type(payload.get("version", 0)) is not int or payload.get("version", 0) not in {0, 1}:
                 return None
             updated = float(payload["updated_at"])
             if updated < 0:
                 return None
-            return CacheEntry(
-                payload["data"], updated, (time.time() if now is None else now) - updated >= ttl
-            )
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return CacheEntry(payload["data"], updated, False)
+        except (ValueError, TypeError, KeyError, AttributeError):
             return None
 
     def put(self, key: str, data: Any, now: float | None = None) -> CacheEntry:
@@ -68,7 +107,7 @@ class Cache:
         except FileNotFoundError:
             current = None
         if current is None or self._validated_files.get(key) != (
-            path, _file_identity(current), current.st_ctime_ns
+            path, file_identity(current), current.st_ctime_ns
         ):
             self._validated_files.pop(key, None)
             try:
@@ -82,21 +121,26 @@ class Cache:
                 if not backup.exists():
                     shutil.copy2(path, backup)
         path.parent.mkdir(parents=True, exist_ok=True)
-        written = atomic_write(path, json.dumps({"version": 1, "updated_at": updated, "data": data}))
+        text = json.dumps({"version": 1, "updated_at": updated, "data": data})
+        with self._normalization_lock:
+            written = atomic_write(path, text)
+            self._normalized.pop(key, None)
         self._validated_files.pop(key, None)
         # Rename can change ctime. Learn the new ctime only if our file is still at the target.
         with contextlib.suppress(OSError):
             current = path.stat()
-            if written.st_ino and _file_identity(written) == _file_identity(current):
-                self._validated_files[key] = (path, _file_identity(current), current.st_ctime_ns)
+            if written.st_ino and file_identity(written) == file_identity(current):
+                self._validated_files[key] = (path, file_identity(current), current.st_ctime_ns)
         return CacheEntry(data, updated, False)
 
     def clear(self) -> None:
         self.failures.clear()
         self._validated_files.clear()
-        if self.directory.exists():
-            for path in self.directory.glob("*.json*"):
-                path.unlink()
+        with self._normalization_lock:
+            self._normalized.clear()
+            if self.directory.exists():
+                for path in self.directory.glob("*.json*"):
+                    path.unlink()
 
     def credentials_changed(self) -> None:
         self.credential_generation += 1
