@@ -8,7 +8,8 @@ from dotenv import dotenv_values
 from fastapi.testclient import TestClient
 
 from dweather import server
-from dweather.cache import Cache
+from dweather.cache import Cache, CacheEntry
+from dweather.config import Config
 from dweather.models import City
 
 
@@ -17,8 +18,10 @@ class ServerTests(unittest.TestCase):
         self.directory = TemporaryDirectory()
         self.root = Path(self.directory.name)
         self.root_patch = patch.object(server, "ROOT", self.root)
+        self.config_path_patch = patch.object(server, "CONFIG_PATH", self.root / "config.json")
         self.cache_patch = patch.object(server, "cache", Cache(self.root / "cache"))
         self.root_patch.start()
+        self.config_path_patch.start()
         self.cache_patch.start()
         self.client = TestClient(
             server.app,
@@ -30,6 +33,7 @@ class ServerTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         self.cache_patch.stop()
+        self.config_path_patch.stop()
         self.root_patch.stop()
         self.directory.cleanup()
 
@@ -145,6 +149,123 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(initial.json()["config"]["home_city"], a.id)
         self.assertEqual(initial.json()["weather"]["weather"]["current"]["temperature"], 50)
         self.assertTrue(initial.json()["weather"]["stale"])
+
+    def test_cached_weather_readings_and_bootstrap_keep_their_response_fields(self):
+        first, second = City("First", 1, 2), City("Second", 3, 4)
+        for city in (first, second):
+            with patch.object(server, "guess_city", return_value=city):
+                self.client.post("/api/location", json={})
+        self.client.post("/api/settings", json={
+            "selected_city": second.id, "refresh_minutes": 15,
+            "ignore_warning_words": ["flood"], "show_warnings": False,
+        })
+        for city, updated_at in ((first, 1000), (second, 1001)):
+            server.cache.put(f"timeline:imperial:{city.id}", {
+                "resolvedAddress": city.name, "latitude": city.latitude, "longitude": city.longitude,
+                "timezone": "UTC", "currentConditions": {"temp": 50, "icon": "rain"},
+                "alerts": [{"event": "Flood Watch"}, {"event": "Wind Advisory"}],
+            }, now=updated_at)
+        with (
+            patch("dweather.cache.time.time", return_value=1900),
+            patch.object(server, "cached_timeline", side_effect=AssertionError("provider fetch")),
+            patch.object(server, "artwork_for", return_value={"fixture": "artwork"}),
+        ):
+            weather = self.client.get(f"/api/weather/{first.id}")
+            readings = self.client.get("/api/readings")
+            bootstrap = self.client.get("/api/bootstrap")
+        for response in (weather, readings, bootstrap):
+            self.assertEqual(response.status_code, 200)
+        content = weather.json()
+        self.assertEqual(set(content), {"weather", "updated_at", "stale", "error"})
+        self.assertEqual(content["updated_at"], 1000)
+        self.assertTrue(content["stale"])
+        self.assertIsNone(content["error"])
+        self.assertEqual(content["weather"]["artwork"], {"fixture": "artwork"})
+        self.assertEqual([alert["event"] for alert in content["weather"]["alerts"]], ["Wind Advisory"])
+        self.assertEqual(list(readings.json()["readings"]), [first.id, second.id])
+        self.assertEqual(readings.json()["readings"][first.id], {
+            "current": content["weather"]["current"], "timezone": "UTC", "stale": True,
+        })
+        self.assertFalse(readings.json()["readings"][second.id]["stale"])
+        initial = bootstrap.json()
+        self.assertEqual(set(initial), {"config", "token", "dismissals", "paths", "readings", "weather"})
+        self.assertEqual(initial["token"], server.session_token)
+        self.assertEqual(initial["config"]["selected_city"], second.id)
+        self.assertEqual(initial["readings"], readings.json()["readings"])
+        self.assertEqual(initial["weather"], content)
+
+    def test_weather_refresh_reports_provider_failure_with_filtered_weather(self):
+        city = City("First", 1, 2)
+        with patch.object(server, "guess_city", return_value=city):
+            self.client.post("/api/location", json={})
+        self.client.post("/api/settings", json={"ignore_warning_words": ["flood"]})
+        entry = CacheEntry({
+            "latitude": 1, "longitude": 2, "currentConditions": {"temp": 45},
+            "alerts": [{"event": "Flood Watch"}, {"event": "Wind Advisory"}],
+        }, 100, True, "Weather service returned HTTP 403")
+        with (
+            patch.object(server, "cached_timeline", return_value=entry) as fetch,
+            patch.object(server, "background_worker") as worker,
+            patch.object(server, "artwork_for", return_value={"fixture": "artwork"}),
+        ):
+            response = self.client.post(f"/api/weather/{city.id}/refresh", json={"force": True})
+        self.assertEqual(response.status_code, 200)
+        content = response.json()
+        self.assertEqual(set(content), {"weather", "updated_at", "stale", "error"})
+        self.assertEqual(content["updated_at"], 100)
+        self.assertTrue(content["stale"])
+        self.assertIn("E_AUTH", content["error"])
+        self.assertEqual([alert["event"] for alert in content["weather"]["alerts"]], ["Wind Advisory"])
+        self.assertEqual(content["weather"]["artwork"], {"fixture": "artwork"})
+        self.assertTrue(fetch.call_args.kwargs["force"])
+        worker.wake.assert_called_once()
+
+    def test_location_reuses_nearby_city_and_leaves_order_and_selection_intact(self):
+        first, second = City("Original", 1, 2), City("Other", 3, 4)
+        with patch.object(server, "guess_city", return_value=first):
+            initial = self.client.post("/api/location", json={}).json()
+        with patch.object(server, "resolve_city", return_value=second):
+            self.client.post("/api/cities", json={"query": second.name})
+        self.client.post("/api/settings", json={"selected_city": second.id})
+        with patch.object(server, "guess_city", return_value=City("Alternate Name", 1.01, 2.01)):
+            result = self.client.post("/api/location", json={})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json(), initial)
+        config = self.client.get("/api/config").json()
+        self.assertEqual(config["home_city"], first.id)
+        self.assertEqual(config["selected_city"], second.id)
+        self.assertEqual([city["id"] for city in config["cities"]], [first.id, second.id])
+
+    def test_bootstrap_and_rendered_tile_use_one_config_snapshot_per_response(self):
+        first, second = City("Original", 1, 2), City("Other", 3, 4)
+        old = Config(cities=[first], home_city=first.id, tile_backdrop=False)
+        new = Config(cities=[second], home_city=second.id, units="metric")
+        for current, city in ((old, first), (new, second)):
+            server.cache.put(f"timeline:{current.units}:{city.id}", {
+                "resolvedAddress": city.name, "latitude": city.latitude, "longitude": city.longitude,
+                "currentConditions": {"conditions": "Rain", "icon": "rain", "temp": 45},
+            })
+        with patch.object(server, "load_config", side_effect=[old, new, new]):
+            initial = self.client.get("/api/bootstrap").json()
+        self.assertEqual(initial["config"]["home_city"], first.id)
+        self.assertEqual(list(initial["readings"]), [first.id])
+        self.assertEqual(initial["weather"]["weather"]["city"]["name"], first.name)
+        with patch.object(server, "load_config", side_effect=[old, new]):
+            rendered = self.client.get("/api/tile/rendered")
+        self.assertEqual(rendered.status_code, 200)
+        self.assertIn(first.name, rendered.json()["xml"])
+        self.assertNotIn(second.name, rendered.json()["xml"])
+        self.assertNotIn('placement="background"', rendered.json()["xml"])
+
+    def test_request_ttl_does_not_replace_the_shared_cache_default(self):
+        city = City("Original", 1, 2)
+        with patch.object(server, "guess_city", return_value=city):
+            self.client.post("/api/location", json={})
+        self.client.post("/api/settings", json={"refresh_minutes": 15})
+        server.cache.put(f"timeline:imperial:{city.id}", {"latitude": 1, "longitude": 2}, now=1000)
+        with patch("dweather.cache.time.time", return_value=1900):
+            self.assertTrue(self.client.get(f"/api/weather/{city.id}").json()["stale"])
+            self.assertFalse(server.cache.get(f"timeline:imperial:{city.id}").stale)
 
     def test_local_guard(self):
         self.assertEqual(self.client.get("/", headers={"host": "evil.example"}).status_code, 403)

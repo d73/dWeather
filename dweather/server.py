@@ -27,14 +27,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from dweather.cache import Cache
+from dweather.cache import Cache, CacheEntry
 from dweather.city_labels import medium_name, saved_names
-from dweather.config import FutureConfigVersion, config_is_invalid, load_config, save_config
+from dweather.config import Config, FutureConfigVersion, config_is_invalid, load_config, save_config
 from dweather.dismissals import read_dismissals, update_dismissals
 from dweather.errors import error_message, error_response
 from dweather.fsutil import atomic_write
 from dweather.geo import city_from_candidate, guess_city, host_country, resolve_city, search_cities
-from dweather.models import City
+from dweather.models import City, WeatherData
 from dweather.network import lan_addresses, trusted_address
 from dweather.paths import PROJECT_ROOT, configured_port, data_root, prepare_data
 from dweather.startup import set_startup
@@ -46,6 +46,7 @@ from dweather.weather_art import city_is_day, plan_layers
 from dweather.worker import Worker
 
 ROOT = data_root()
+CONFIG_PATH = ROOT / "config.json"
 WEB = Path(__file__).parent / "web"
 
 
@@ -75,6 +76,20 @@ control_path: Path | None = None
 session_token = secrets.token_urlsafe(32)
 IDLE_SECONDS = 3600
 IDLE_POLL_SECONDS = 1
+
+
+def read_config() -> Config:
+    """Return a snapshot for read-only callers; writes hold the lock across loading and saving."""
+    with config_lock:
+        return load_config(CONFIG_PATH)
+
+
+def find_city(current: Config, city_id: str | None) -> City | None:
+    return next((city for city in current.cities if city.id == city_id), None)
+
+
+def cached_weather_entry(current: Config, city_id: str) -> CacheEntry | None:
+    return cache.get(f"timeline:{current.units}:{city_id}", ttl_seconds=current.weather_ttl_seconds)
 
 
 class RequestActivity:
@@ -135,9 +150,9 @@ def idle_timeout_seconds(path: Path) -> int | None:
 async def stop_when_idle(server, tracker):
     while not server.should_exit:
         await asyncio.sleep(IDLE_POLL_SECONDS)
-        timeout = await asyncio.to_thread(idle_timeout_seconds, ROOT / "config.json")
+        timeout = await asyncio.to_thread(idle_timeout_seconds, CONFIG_PATH)
         if timeout and tracker.idle(timeout):
-            enabled = await asyncio.to_thread(background_features_enabled, ROOT / "config.json")
+            enabled = await asyncio.to_thread(background_features_enabled, CONFIG_PATH)
             if enabled is False and tracker.idle(timeout):
                 LOG.info("backend.stop.requested reason=idle timeout_seconds=%s", timeout)
                 server.should_exit = True
@@ -180,7 +195,7 @@ async def lifespan(_app):
     load_api_key(ROOT / ".env")
     with config_lock, contextlib.suppress(FutureConfigVersion):
         # Keep a newer file untouched; API reads report E_CONFIG_NEWER.
-        load_config(ROOT / "config.json", repair=True)
+        load_config(CONFIG_PATH, repair=True)
     if running_server is not None:
         control_token = secrets.token_urlsafe(32)
         control_path = ROOT / f".dweather-control-{running_server.config.port}.json"
@@ -188,7 +203,7 @@ async def lifespan(_app):
     background_worker = Worker(ROOT, cache, on_cycle=publish_primary_tile)
     background_worker.start()
     activity.last_activity = time.monotonic()
-    LOG.info("backend.initialized config=%s", ROOT / "config.json")
+    LOG.info("backend.initialized config=%s", CONFIG_PATH)
     idle_task = asyncio.create_task(stop_when_idle(running_server, activity)) if running_server else None
     try:
         yield
@@ -388,9 +403,8 @@ def _verify_api_key():
                 return {"status": result[0]}
     if not key:
         return {"status": "missing"}
-    with config_lock:
-        current = load_config(ROOT / "config.json")
-    city = next((c for c in current.cities if c.id == current.home_city), None)
+    current = read_config()
+    city = find_city(current, current.home_city)
     location = city.id if city else (current.cities[0].id if current.cities else "0,0")
     try:
         timeline(location, api_key=key, resolve_only=True)
@@ -433,29 +447,37 @@ def artwork_for(forecast):
     return asdict(plan)
 
 
+def weather_payload(forecast: WeatherData, current: Config) -> dict:
+    data = asdict(forecast)
+    data["artwork"] = artwork_for(forecast)
+    data["alerts"] = [asdict(alert) for alert in filter_alerts(forecast.alerts, current.ignore_warning_words)]
+    return data
+
+
 @app.get("/api/config")
 def config():
-    with config_lock:
-        current = load_config(ROOT / "config.json")
-        data = asdict(current)
-        data["cities"] = [{**asdict(city), "id": city.id} for city in current.cities]
+    return config_payload(read_config())
+
+
+def config_payload(current: Config) -> dict:
+    data = asdict(current)
+    data["cities"] = [{**asdict(city), "id": city.id} for city in current.cities]
     data["api_key_set"] = bool(os.environ.get("VISUAL_CROSSING_API_KEY"))
     data["api_key_status"] = key_status()
     file_key = dotenv_values(ROOT / ".env").get("VISUAL_CROSSING_API_KEY")
     data["api_key_file_set"] = bool(file_key and file_key.strip())
-    config_path = ROOT / "config.json"
     backups = sorted(
         (
             p
             for p in ROOT.glob("config.json.bad*")
-            if not config_path.exists() or p.stat().st_mtime > config_path.stat().st_mtime
+            if not CONFIG_PATH.exists() or p.stat().st_mtime > CONFIG_PATH.stat().st_mtime
         ),
         key=lambda p: p.stat().st_mtime,
     )
     migrations = sorted(ROOT.glob("config.json.premigration*"), key=lambda p: p.stat().st_mtime)
     data["config_notice"] = (
         error_message("E_CONFIG_CORRUPT", root=ROOT)
-        if config_is_invalid(config_path)
+        if config_is_invalid(CONFIG_PATH)
         else f"Invalid configuration backed up to {backups[-1]}; defaults loaded. (E_CONFIG_CORRUPT)"
         if backups
         else f"Settings upgraded; backup: {migrations[-1]}."
@@ -468,8 +490,7 @@ def config():
 @app.get("/api/background-status")
 def background_status():
     code = (background_worker.error_code or "E_BACKGROUND") if background_worker and background_worker.error else None
-    with config_lock:
-        background_refresh = load_config(ROOT / "config.json").background_refresh
+    background_refresh = read_config().background_refresh
     data = {"service": "dWeather", "error": error_message(code) if code else None,
             "code": code, "background_refresh": background_refresh}
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
@@ -510,7 +531,7 @@ def settings(values: dict):
     if values.keys() - allowed:
         raise HTTPException(400, "Unknown setting")
     with config_lock:
-        current = load_config(ROOT / "config.json")
+        current = load_config(CONFIG_PATH)
         tracked = values.keys() | {"idle_shutdown_minutes"}
         previous = {key: getattr(current, key) for key in tracked}
         old_startup = current.start_on_login
@@ -535,7 +556,7 @@ def settings(values: dict):
                 set_startup(current.start_on_login, PROJECT_ROOT)
                 changed_startup = True
             try:
-                save_config(ROOT / "config.json", current)
+                save_config(CONFIG_PATH, current)
             except (OSError, ValueError):
                 if changed_startup:
                     set_startup(old_startup, PROJECT_ROOT)
@@ -543,14 +564,14 @@ def settings(values: dict):
         except FutureConfigVersion:
             raise
         except (ValueError, TypeError, OSError, RuntimeError) as exc:
-            LOG.exception("settings.save.failed path=%s fields=%s", ROOT / "config.json", sorted(values))
+            LOG.exception("settings.save.failed path=%s fields=%s", CONFIG_PATH, sorted(values))
             raise HTTPException(400, str(exc)) from None
         changes = {
             key: {"before": previous[key], "after": getattr(current, key)}
             for key in sorted(tracked) if previous[key] != getattr(current, key)
         }
         if changes:
-            LOG.info("settings.changed path=%s changes=%s", ROOT / "config.json", json.dumps(changes))
+            LOG.info("settings.changed path=%s changes=%s", CONFIG_PATH, json.dumps(changes))
     if background_worker and values.keys() & {
         "background_refresh",
         "warning_notifications",
@@ -579,13 +600,14 @@ def browser_usage(event: BrowserUsage, request: Request):
 
 @app.get("/api/tile")
 def tile():
-    with config_lock:
-        current = load_config(ROOT / "config.json")
-    city = next((c for c in current.cities if c.id == current.home_city), None)
+    return tile_payload(read_config())
+
+
+def tile_payload(current: Config) -> dict:
+    city = find_city(current, current.home_city)
     if city is None:
         raise HTTPException(404, "Choose a home city first")
-    cache.ttl_seconds = current.refresh_minutes * 60
-    entry = cache.get(f"timeline:{current.units}:{city.id}")
+    entry = cached_weather_entry(current, city.id)
     if not entry:
         raise HTTPException(404, "No cached weather for home city")
     try:
@@ -655,11 +677,10 @@ def rendered_tile(request: Request):
         local = False
     if not local:
         raise HTTPException(403, "Tile payload is available only on this computer")
-    with config_lock:
-        current = load_config(ROOT / "config.json")
+    current = read_config()
     try:
         payload = json.loads(build_message(
-            tile(), show_backdrop=current.tile_backdrop, show_alerts=current.tile_alerts
+            tile_payload(current), show_backdrop=current.tile_backdrop, show_alerts=current.tile_alerts
         ))
     except ValueError:
         raise HTTPException(404, "Cached weather is too old for the tile") from None
@@ -669,7 +690,7 @@ def rendered_tile(request: Request):
 
 def save_city(city: City):
     with config_lock:
-        current = load_config(ROOT / "config.json")
+        current = load_config(CONFIG_PATH)
         existing = matching_city(current.cities, city)
         if existing:
             city = existing
@@ -677,7 +698,7 @@ def save_city(city: City):
             current.cities.append(city)
         if current.home_city is None:
             current.home_city = city.id
-        save_config(ROOT / "config.json", current)
+        save_config(CONFIG_PATH, current)
     return {**asdict(city), "id": city.id}
 
 
@@ -723,36 +744,26 @@ def location():
         city = None
     if city is None:
         return None
-    with config_lock:
-        current = load_config(ROOT / "config.json")
-        existing = matching_city(current.cities, city)
-        if existing:
-            city = existing
-        else:
-            current.cities.append(city)
-        if current.home_city is None:
-            current.home_city = city.id
-        save_config(ROOT / "config.json", current)
-    return {**asdict(city), "id": city.id}
+    return save_city(city)
 
 
 @app.post("/api/cities/reorder")
 def reorder_cities(order: CityOrder):
     with config_lock:
-        current = load_config(ROOT / "config.json")
+        current = load_config(CONFIG_PATH)
         by_id = {city.id: city for city in current.cities}
         if len(order.ids) != len(by_id) or set(order.ids) != set(by_id):
             raise HTTPException(409, "City list changed; refresh and try again")
         current.cities = [by_id[city_id] for city_id in order.ids]
-        save_config(ROOT / "config.json", current)
+        save_config(CONFIG_PATH, current)
     return {"ok": True}
 
 
 @app.delete("/api/cities/{city_id}")
 def remove_city(city_id: str):
     with config_lock:
-        current = load_config(ROOT / "config.json")
-        city = next((c for c in current.cities if c.id == city_id), None)
+        current = load_config(CONFIG_PATH)
+        city = find_city(current, city_id)
         if city is None:
             raise HTTPException(404, "City not found")
         current.cities.remove(city)
@@ -760,7 +771,7 @@ def remove_city(city_id: str):
             current.home_city = current.cities[0].id if current.cities else None
         if current.selected_city == city.id:
             current.selected_city = current.home_city
-        save_config(ROOT / "config.json", current)
+        save_config(CONFIG_PATH, current)
     return {"ok": True}
 
 
@@ -768,11 +779,10 @@ def publish_primary_tile():
     """Refresh the app-list tile from cache without contacting the weather provider."""
     global primary_tile_key, primary_tile_last, primary_tile_inflight
     try:
-        with config_lock:
-            current = load_config(ROOT / "config.json")
+        current = read_config()
         if not current.home_city or (running_server is not None and not running_server.started):
             return
-        entry = cache.get(f"timeline:{current.units}:{current.home_city}")
+        entry = cached_weather_entry(current, current.home_city)
         if not entry:
             return
         key = (current.home_city, current.units, entry.updated_at, current.tile_backdrop,
@@ -798,20 +808,15 @@ def publish_primary_tile():
 @app.get("/api/weather/{city_id}")
 def weather(city_id: str):
     """Return cached weather without contacting the provider or writing a cache entry."""
-    with config_lock:
-        current = load_config(ROOT / "config.json")
-    city = next((c for c in current.cities if c.id == city_id), None)
+    current = read_config()
+    city = find_city(current, city_id)
     if city is None:
         raise HTTPException(404, "City not found")
-    cache.ttl_seconds = current.refresh_minutes * 60
-    entry = cache.get(f"timeline:{current.units}:{city.id}")
+    entry = cached_weather_entry(current, city.id)
     if entry is None:
         raise HTTPException(404, "No cached weather. Refresh the forecast.")
     try:
-        forecast = normalize(entry.data)
-        data = asdict(forecast)
-        data["artwork"] = artwork_for(forecast)
-        data["alerts"] = [asdict(a) for a in filter_alerts(forecast.alerts, current.ignore_warning_words)]
+        data = weather_payload(normalize(entry.data), current)
         return {"weather": data, "updated_at": entry.updated_at, "stale": entry.stale, "error": None}
     except (KeyError, TypeError, ValueError):
         raise HTTPException(502, "Cached weather data is invalid. Refresh the forecast.") from None
@@ -819,18 +824,15 @@ def weather(city_id: str):
 
 @app.post("/api/weather/{city_id}/refresh")
 def refresh_weather(city_id: str, request: RefreshRequest):
-    with config_lock:
-        current = load_config(ROOT / "config.json")
-    city = next((c for c in current.cities if c.id == city_id), None)
+    current = read_config()
+    city = find_city(current, city_id)
     if city is None:
         raise HTTPException(404, "City not found")
-    cache.ttl_seconds = current.refresh_minutes * 60
     try:
-        result = cached_timeline(city, current.units, cache, force=request.force)
-        weather_data = normalize(result.data)
-        data = asdict(weather_data)
-        data["artwork"] = artwork_for(weather_data)
-        data["alerts"] = [asdict(a) for a in filter_alerts(weather_data.alerts, current.ignore_warning_words)]
+        result = cached_timeline(
+            city, current.units, cache, force=request.force, ttl_seconds=current.weather_ttl_seconds
+        )
+        data = weather_payload(normalize(result.data), current)
         failure = None
         if city.id == current.home_city and background_worker:
             background_worker.wake()
@@ -847,12 +849,14 @@ def refresh_weather(city_id: str, request: RefreshRequest):
 @app.get("/api/readings")
 def readings():
     """Return cached current conditions only; never make a provider request."""
-    with config_lock:
-        current = load_config(ROOT / "config.json")
-    cache.ttl_seconds = current.refresh_minutes * 60
+    current = read_config()
+    return {"units": current.units, "readings": cached_readings(current)}
+
+
+def cached_readings(current: Config) -> dict:
     result = {}
     for city in current.cities:
-        entry = cache.get(f"timeline:{current.units}:{city.id}")
+        entry = cached_weather_entry(current, city.id)
         if not entry:
             continue
         try:
@@ -864,30 +868,21 @@ def readings():
             }
         except (KeyError, TypeError, ValueError):
             continue
-    return {"units": current.units, "readings": result}
+    return result
 
 
 @app.get("/api/bootstrap")
 def bootstrap():
     """Return initial preferences and cached weather without contacting the provider."""
-    preferences = config()
-    cached_readings = readings()
-    with config_lock:
-        current = load_config(ROOT / "config.json")
+    current = read_config()
+    preferences = config_payload(current)
+    readings_by_city = cached_readings(current)
     selected = current.home_city or current.selected_city or (current.cities[0].id if current.cities else None)
-    consistent = (
-        current.units == preferences["units"]
-        and current.home_city == preferences["home_city"]
-        and current.selected_city == preferences["selected_city"]
-    )
-    entry = cache.get(f"timeline:{current.units}:{selected}") if consistent and selected else None
+    entry = cached_weather_entry(current, selected) if selected else None
     cached_weather = None
     if entry:
         try:
-            forecast = normalize(entry.data)
-            data = asdict(forecast)
-            data["artwork"] = artwork_for(forecast)
-            data["alerts"] = [asdict(a) for a in filter_alerts(forecast.alerts, current.ignore_warning_words)]
+            data = weather_payload(normalize(entry.data), current)
             cached_weather = {"weather": data, "updated_at": entry.updated_at, "stale": entry.stale, "error": None}
         except (KeyError, TypeError, ValueError):
             pass
@@ -901,15 +896,14 @@ def bootstrap():
         "token": session_token,
         "dismissals": dismissed,
         "paths": {"dismissals": str((ROOT / "dismissals.json").resolve())},
-        "readings": cached_readings["readings"] if cached_readings["units"] == preferences["units"] else {},
+        "readings": readings_by_city,
         "weather": cached_weather,
     }
 
 
 @app.post("/api/dismissals")
 def dismissals(request: DismissalRequest):
-    with config_lock:
-        restore_seconds = load_config(ROOT / "config.json").hidden_notice_seconds
+    restore_seconds = read_config().hidden_notice_seconds
     with dismissal_lock:
         try:
             return update_dismissals(

@@ -55,7 +55,14 @@ def timeline(
 
 
 def cached_timeline(
-    city: City, units: str, cache, *, force: bool = False, api_key: str | None = None, fetch=fetch_json
+    city: City,
+    units: str,
+    cache,
+    *,
+    force: bool = False,
+    api_key: str | None = None,
+    fetch=fetch_json,
+    ttl_seconds: int | None = None,
 ):
     """Return cached data or refresh; serve marked-stale data if a refresh fails."""
     if units not in {"imperial", "metric"}:
@@ -63,12 +70,12 @@ def cached_timeline(
     location = city.id
     cache_key = f"timeline:{units}:{location}"
     with cache.lock_for(cache_key):
-        return _cached_request(location, units, cache, cache_key, force, api_key, fetch)
+        return _cached_request(location, units, cache, cache_key, force, api_key, fetch, ttl_seconds)
 
 
-def _cached_request(location, units, cache, cache_key, force, api_key, fetch):
+def _cached_request(location, units, cache, cache_key, force, api_key, fetch, ttl_seconds):
     generation = cache.credential_generation
-    existing = cache.get(cache_key)
+    existing = cache.get(cache_key, ttl_seconds=ttl_seconds)
     if existing and not existing.stale and not force:
         return existing
     failure = cache.failures.get(cache_key)

@@ -45,7 +45,8 @@ class Cache:
     def _path(self, key: str) -> Path:
         return self.directory / (hashlib.sha256(key.encode()).hexdigest() + ".json")
 
-    def get(self, key: str, now: float | None = None) -> CacheEntry | None:
+    def get(self, key: str, now: float | None = None, *, ttl_seconds: int | None = None) -> CacheEntry | None:
+        ttl = self.ttl_seconds if ttl_seconds is None else ttl_seconds
         try:
             payload = json.loads(self._path(key).read_text(encoding="utf-8"))
             if type(payload.get("version", 0)) is not int or payload.get("version", 0) not in {0, 1}:
@@ -54,7 +55,7 @@ class Cache:
             if updated < 0:
                 return None
             return CacheEntry(
-                payload["data"], updated, (time.time() if now is None else now) - updated >= self.ttl_seconds
+                payload["data"], updated, (time.time() if now is None else now) - updated >= ttl
             )
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return None

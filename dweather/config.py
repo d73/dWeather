@@ -31,6 +31,10 @@ class Config:
     auto_dismiss_seconds: int = 60
     hidden_notice_seconds: int = 0
 
+    @property
+    def weather_ttl_seconds(self) -> int:
+        return self.refresh_minutes * 60
+
     def validate(self) -> None:
         if self.version != 1:
             raise ValueError("Unsupported configuration version")

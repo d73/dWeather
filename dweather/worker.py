@@ -51,8 +51,7 @@ def refresh_once(root: Path, cache: Cache) -> str | None:
     city = next((c for c in config.cities if c.id == config.home_city), None)
     if city is None:
         return None
-    cache.ttl_seconds = config.refresh_minutes * 60
-    result = cached_timeline(city, config.units, cache)
+    result = cached_timeline(city, config.units, cache, ttl_seconds=config.weather_ttl_seconds)
     if result.stale:
         return background_refresh_code(result.error)
     # A stale forecast must not generate new warnings.
