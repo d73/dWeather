@@ -3,7 +3,6 @@
 import os
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -11,7 +10,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 import pytest
-from browser_helpers import chrome_path
+from browser_helpers import browser_server_command, chrome_path
 from playwright.sync_api import sync_playwright
 
 from dweather.cache import Cache
@@ -53,7 +52,7 @@ class HomeAndKeyBrowserTests(unittest.TestCase):
                 "VISUAL_CROSSING_API_KEY": test_key,
             }
             process = subprocess.Popen(
-                [sys.executable, "-m", "dweather.server"],
+                browser_server_command(),
                 cwd=project,
                 env=env,
                 stdin=subprocess.DEVNULL,
