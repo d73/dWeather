@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import pytest
+from browser_helpers import chrome_path
 from playwright.sync_api import sync_playwright
 
 
@@ -11,8 +12,8 @@ from playwright.sync_api import sync_playwright
 @pytest.mark.skipif(os.name != "nt", reason="Uses locally installed Chrome")
 def test_minimum_text_size_and_chart_scrolling():
     root = Path(__file__).resolve().parents[1] / "dweather" / "web"
-    chrome = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
-    if not chrome.is_file():
+    chrome = chrome_path()
+    if chrome is None:
         pytest.skip("Chrome not installed")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=str(chrome))

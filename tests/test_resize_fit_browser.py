@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 import pytest
+from browser_helpers import chrome_path
 from playwright.sync_api import sync_playwright
 
 
@@ -10,8 +11,8 @@ from playwright.sync_api import sync_playwright
 @pytest.mark.skipif(os.name != "nt", reason="Uses locally installed Chrome")
 def test_double_click_fits_content_and_persists():
     root = Path(__file__).resolve().parents[1] / "dweather" / "web"
-    chrome = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
-    if not chrome.is_file():
+    chrome = chrome_path()
+    if chrome is None:
         pytest.skip("Chrome not installed")
     html = """<style>
       body {margin:0} .layout {--sidebar-width:340px} #city-sidebar {width:var(--sidebar-width);height:800px}
@@ -61,8 +62,8 @@ def test_double_click_fits_content_and_persists():
 @pytest.mark.skipif(os.name != "nt", reason="Uses locally installed Chrome")
 def test_sidebar_fit_with_hourly_strip():
     root = Path(__file__).resolve().parents[1] / "dweather" / "web"
-    chrome = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
-    if not chrome.is_file():
+    chrome = chrome_path()
+    if chrome is None:
         pytest.skip("Chrome not installed")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=str(chrome))

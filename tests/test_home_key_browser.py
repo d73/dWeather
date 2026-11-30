@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 import pytest
+from browser_helpers import chrome_path
 from playwright.sync_api import sync_playwright
 
 from dweather.cache import Cache
@@ -22,8 +23,8 @@ from dweather.models import City
 @unittest.skipUnless(os.name == "nt", "Windows headless browser integration")
 class HomeAndKeyBrowserTests(unittest.TestCase):
     def test_home_order_refresh_and_key_reveal(self):
-        chrome = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
-        if not chrome.is_file():
+        chrome = chrome_path()
+        if chrome is None:
             self.skipTest("Google Chrome is unavailable")
         project = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as directory:

@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+from browser_helpers import chrome_path
 from playwright.sync_api import sync_playwright
 
 from dweather.config import Config
@@ -15,8 +16,8 @@ from dweather.config import Config
 @pytest.mark.skipif(os.name != "nt", reason="Uses locally installed Chrome")
 def test_cache_clear_resets_layout_only_after_success():
     root = Path(__file__).resolve().parents[1] / "dweather" / "web"
-    chrome = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
-    if not chrome.is_file():
+    chrome = chrome_path()
+    if chrome is None:
         pytest.skip("Chrome not installed")
     config = {**asdict(Config()), "api_key_set": False, "api_key_status": "missing", "config_notice": None}
     state = {"fail": False, "clears": 0}
