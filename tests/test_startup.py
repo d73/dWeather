@@ -23,6 +23,9 @@ class StartupTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
+        server_log = root / "dweather.log"
+        previous_log = b"previous server output\r\n" + b" " * (3 * 1024 * 1024) + b"\r\n"
+        server_log.write_bytes(previous_log)
         shutil.copytree(source / "dweather", root / "dweather", ignore=shutil.ignore_patterns("__pycache__"))
         for script in ("start.bat", "stop.bat", "restart.bat"):
             shutil.copy2(source / script, root / script)
@@ -60,6 +63,7 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 with urlopen(f"http://127.0.0.1:{port}/api/config", timeout=2) as response:
                     self.assertEqual(response.status, 200)
+                self.assertTrue(server_log.read_bytes().startswith(previous_log))
         finally:
             # This token-protected command never kills an unrelated listener.
             stopped = run("stop")

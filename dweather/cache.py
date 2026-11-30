@@ -11,6 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from dweather.fsutil import atomic_write, file_identity, file_stamp
+from dweather.retention import WEEK_SECONDS
+
+FORECAST_UNITS = ("imperial", "metric")
 
 
 @dataclass(frozen=True)
@@ -22,18 +25,19 @@ class CacheEntry:
 
 
 class Cache:
-    def __init__(self, directory: Path, ttl_seconds: int = 1800):
+    def __init__(self, directory: Path, ttl_seconds: int = 1800, *, forecast_guard=None):
         if ttl_seconds <= 0:
             raise ValueError("TTL must be positive")
         self.directory = directory
         self.ttl_seconds = ttl_seconds
+        self.forecast_guard = forecast_guard
         self.failures: dict[str, tuple[float, str]] = {}
         self.credential_generation = 0
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._validated_files: dict[str, tuple[Path, tuple[int, int, int, int], int]] = {}
         self._normalized: dict[str, tuple[Path, tuple[int, ...], CacheEntry | None]] = {}
-        self._normalization_lock = threading.Lock()
+        self._disk_lock = threading.Lock()
 
     def lock_for(self, key: str) -> threading.Lock:
         with self._locks_guard:
@@ -43,15 +47,16 @@ class Cache:
         return self.directory / (hashlib.sha256(key.encode()).hexdigest() + ".json")
 
     def get(self, key: str, now: float | None = None, *, ttl_seconds: int | None = None) -> CacheEntry | None:
-        try:
-            entry = self._read(self._path(key))
-        except OSError:
-            return None
+        with self._disk_lock:
+            try:
+                entry = self._read(self._path(key))
+            except OSError:
+                return None
         return self._with_freshness(entry, now, ttl_seconds)
 
     def get_normalized(self, key: str, normalize, *, ttl_seconds: int | None = None) -> CacheEntry | None:
         """Memoize deterministic forecast data; evaluate freshness for each read."""
-        with self._normalization_lock:
+        with self._disk_lock:
             try:
                 path = self._path(key).resolve()
                 stamp = file_stamp(path.stat())
@@ -122,7 +127,7 @@ class Cache:
                     shutil.copy2(path, backup)
         path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps({"version": 1, "updated_at": updated, "data": data})
-        with self._normalization_lock:
+        with self._disk_lock:
             written = atomic_write(path, text)
             self._normalized.pop(key, None)
         self._validated_files.pop(key, None)
@@ -133,10 +138,52 @@ class Cache:
                 self._validated_files[key] = (path, file_identity(current), current.st_ctime_ns)
         return CacheEntry(data, updated, False)
 
+    def put_forecast(self, city_id: str, key: str, data: Any) -> CacheEntry:
+        guard = self.forecast_guard(city_id) if self.forecast_guard else contextlib.nullcontext(True)
+        with guard as configured:
+            if configured:
+                return self.put(key, data)
+        return CacheEntry(data, time.time(), False)
+
+    def expire(self, city_ids: list[str], *, now: float | None = None) -> None:
+        cutoff = (time.time() if now is None else now) - WEEK_SECONDS
+        protected = {self._path(f"timeline:{units}:{city_id}") for city_id in city_ids for units in FORECAST_UNITS}
+        error = None
+        with self._disk_lock:
+            for path in self.directory.glob("*.json"):
+                if path in protected:
+                    continue
+                try:
+                    if path.stat().st_mtime < cutoff:
+                        path.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    error = exc
+        if error:
+            raise error
+
+    def remove_city(self, city_id: str) -> None:
+        error = None
+        with self._disk_lock:
+            for units in FORECAST_UNITS:
+                key = f"timeline:{units}:{city_id}"
+                self.failures.pop(key, None)
+                self._validated_files.pop(key, None)
+                self._normalized.pop(key, None)
+                path = self._path(key)
+                for target in (path, path.with_suffix(".json.premigration")):
+                    try:
+                        target.unlink(missing_ok=True)
+                    except OSError as exc:
+                        error = exc
+        if error:
+            raise error
+
     def clear(self) -> None:
         self.failures.clear()
         self._validated_files.clear()
-        with self._normalization_lock:
+        with self._disk_lock:
             self._normalized.clear()
             if self.directory.exists():
                 for path in self.directory.glob("*.json*"):

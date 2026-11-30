@@ -38,6 +38,8 @@ from dweather.geo import city_from_candidate, guess_city, host_country, resolve_
 from dweather.models import City, WeatherData
 from dweather.network import lan_addresses, trusted_address
 from dweather.paths import PROJECT_ROOT, configured_port, data_root, prepare_data
+from dweather.retention import DAY_SECONDS
+from dweather.rolling_log import RollingLog
 from dweather.startup import set_startup
 from dweather.tile_lifecycle import launch_tile_action
 from dweather.tile_message import build_message
@@ -58,8 +60,17 @@ def load_api_key(path: Path) -> None:
         os.environ["VISUAL_CROSSING_API_KEY"] = value.strip()
 
 
-cache = Cache(ROOT / "cache")
 config_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def forecast_guard(city_id: str):
+    """Keep an in-flight refresh from restoring a removed city's cache."""
+    with config_lock:
+        yield any(city.id == city_id for city in load_config(CONFIG_PATH).cities)
+
+
+cache = Cache(ROOT / "cache", forecast_guard=forecast_guard)
 key_lock = threading.Lock()
 key_verify_lock = threading.Lock()
 notice_lock = threading.Lock()
@@ -179,6 +190,26 @@ def remove_control_file(path: Path, token: str) -> None:
         pass
 
 
+def expire_cache() -> None:
+    with config_lock:
+        try:
+            current = load_config(CONFIG_PATH)
+            cache.expire([city.id for city in current.cities])
+        except (OSError, ValueError):
+            LOG.warning("storage.cache_expiry_failed path=%s", cache.directory)
+
+
+async def maintain_storage():
+    while True:
+        await asyncio.sleep(DAY_SECONDS)
+        await asyncio.to_thread(expire_cache)
+        if running_server is not None:
+            await asyncio.to_thread(configure_usage(ROOT).stream.maintain)
+            for stream in {sys.stdout, sys.stderr}:
+                if isinstance(stream, RollingLog):
+                    await asyncio.to_thread(stream.maintain)
+
+
 @asynccontextmanager
 async def lifespan(_app):
     global background_worker, control_token, control_path
@@ -187,6 +218,7 @@ async def lifespan(_app):
     with config_lock, contextlib.suppress(FutureConfigVersion):
         # Keep a newer file untouched; API reads report E_CONFIG_NEWER.
         load_config(CONFIG_PATH, repair=True)
+    expire_cache()
     if running_server is not None:
         control_token = secrets.token_urlsafe(32)
         control_path = ROOT / f".dweather-control-{running_server.config.port}.json"
@@ -196,9 +228,13 @@ async def lifespan(_app):
     activity.last_activity = time.monotonic()
     LOG.info("backend.initialized config=%s", CONFIG_PATH)
     idle_task = asyncio.create_task(stop_when_idle(running_server, activity)) if running_server else None
+    storage_task = asyncio.create_task(maintain_storage())
     try:
         yield
     finally:
+        storage_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await storage_task
         if idle_task:
             idle_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -800,6 +836,18 @@ def remove_city(city_id: str):
         if current.selected_city == city.id:
             current.selected_city = current.home_city
         save_config(CONFIG_PATH, current)
+        failures = []
+        try:
+            cache.remove_city(city.id)
+        except OSError:
+            failures.append("cache")
+        with dismissal_lock:
+            try:
+                read_dismissals(ROOT / "dismissals.json", current.hidden_notice_seconds, removed_city=city.id)
+            except (OSError, ValueError):
+                failures.append("dismissals")
+        if failures:
+            LOG.warning("storage.city_cleanup_failed city=%s stores=%s", city.id, ",".join(failures))
     return {"ok": True}
 
 
@@ -968,23 +1016,24 @@ def run_backend(uvicorn, source, handler):
     global running_server
     LOG.info("backend.starting source=%s project=%s data=%s executable=%s", source, PROJECT_ROOT, ROOT, sys.executable)
     prepare_data(ROOT)
-    if sys.stdout is None or sys.stderr is None or os.environ.get("DWEATHER_BACKGROUND") == "1":
-        log_path = ROOT / "dweather.log"
-        mode = "w" if log_path.exists() and log_path.stat().st_size > 2 * 1024 * 1024 else "a"
-        log_file = log_path.open(mode, encoding="utf-8", buffering=1)
-        if sys.stdout is None or os.environ.get("DWEATHER_BACKGROUND") == "1":
-            sys.stdout = log_file
-        if sys.stderr is None or os.environ.get("DWEATHER_BACKGROUND") == "1":
-            sys.stderr = log_file
-    running_server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=configured_port()))
-    uvicorn_log = logging.getLogger("uvicorn.error")
-    uvicorn_log.addHandler(handler)
-    try:
-        running_server.run()
-    finally:
-        uvicorn_log.removeHandler(handler)
-        LOG.info("backend.exited started=%s port=%s", running_server.started, running_server.config.port)
-        running_server = None
+    with contextlib.ExitStack() as redirects:
+        background = os.environ.get("DWEATHER_BACKGROUND") == "1"
+        if sys.stdout is None or sys.stderr is None or background:
+            log_file = RollingLog(ROOT / "dweather.log")
+            log_file.maintain()
+            if sys.stdout is None or background:
+                redirects.enter_context(contextlib.redirect_stdout(log_file))
+            if sys.stderr is None or background:
+                redirects.enter_context(contextlib.redirect_stderr(log_file))
+        running_server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=configured_port()))
+        uvicorn_log = logging.getLogger("uvicorn.error")
+        uvicorn_log.addHandler(handler)
+        try:
+            running_server.run()
+        finally:
+            uvicorn_log.removeHandler(handler)
+            LOG.info("backend.exited started=%s port=%s", running_server.started, running_server.config.port)
+            running_server = None
 
 
 if __name__ == "__main__":

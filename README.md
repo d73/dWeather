@@ -71,9 +71,10 @@ zero disables it. Existing settings retain their timeout until changed. If setti
 
 `data/usage.log` records backend starts, stops and restarts, dashboard connections, settings
 changes, panel resizing and errors. Entries include local timestamps with the UTC offset,
-process IDs and full source paths. The log rotates at 10 MiB and keeps one previous file
-(`usage.log.1`). The same files live under `DWEATHER_DATA_DIR` when configured. Browser
-events can reach the log only after the browser can connect to the backend.
+process IDs and full source paths. The launcher and server rotate `usage.log` and the server's
+`dweather.log` at 10 MiB or seven days. Compressed copies in `data/logs/` expire after 30 days.
+The same files live under `DWEATHER_DATA_DIR` when configured. Browser events can reach the
+usage log only after the browser can connect to the backend.
 
 ## Error codes and recovery
 

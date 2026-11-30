@@ -87,7 +87,7 @@ def _cached_request(location, units, cache, cache_key, force, api_key, fetch, tt
     try:
         data = timeline(location, units, api_key=api_key, fetch=fetch)
         cache.failures.pop(cache_key, None)
-        return cache.put(cache_key, data)
+        return cache.put_forecast(location, cache_key, data)
     except (RuntimeError, ValueError, TypeError, OSError) as exc:
         error = str(exc) if isinstance(exc, (RuntimeError, ValueError)) else "Weather service is unavailable"
         delay = 900 if "HTTP 401" in error or "HTTP 403" in error else 60

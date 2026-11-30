@@ -22,7 +22,8 @@ def _write(path: Path, state: dict) -> None:
             os.unlink(temporary)
 
 
-def read_dismissals(path: Path, restore_seconds: int = 0, *, now: float | None = None, restart: bool = False) -> dict:
+def read_dismissals(path: Path, restore_seconds: int = 0, *, now: float | None = None,
+                    restart: bool = False, removed_city: str | None = None) -> dict:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -49,6 +50,10 @@ def read_dismissals(path: Path, restore_seconds: int = 0, *, now: float | None =
         raise ValueError("Invalid dismissal state")
     # Legacy records have no timestamp. Start their restore window on the first read.
     changed = "notice_expiries" not in value or "alert_expiries" not in value
+    if removed_city in alerts or removed_city in alert_expiries:
+        alerts.pop(removed_city, None)
+        alert_expiries.pop(removed_city, None)
+        changed = True
     timestamp = now if now is not None else time.time()
     for city, keys in list(alerts.items()):
         active = []
