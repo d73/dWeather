@@ -36,6 +36,7 @@ class StartupTests(unittest.TestCase):
             port = sock.getsockname()[1]
         env = {
             **os.environ,
+            "DWEATHER_DATA_DIR": str(root),
             "DWEATHER_PORT": str(port),
             "VISUAL_CROSSING_API_KEY": "",
             "PYTHONPATH": os.pathsep.join((str(root), str(source / ".venv" / "Lib" / "site-packages"))),
@@ -80,12 +81,16 @@ class StartupTests(unittest.TestCase):
             args[-1] = args[-1].replace(
                 "from dweather.server import main; main()",
                 (
-                    f"import threading; from pathlib import Path; from dweather import server; "
-                    f"server.ROOT=Path({directory!r}); "
+                    "import threading; from dweather import server; "
                     "threading.Timer(4, lambda: os._exit(0)).start(); server.main()"
                 ),
             )
-            env = {**os.environ, "DWEATHER_PORT": str(port), "VISUAL_CROSSING_API_KEY": ""}
+            env = {
+                **os.environ,
+                "DWEATHER_DATA_DIR": directory,
+                "DWEATHER_PORT": str(port),
+                "VISUAL_CROSSING_API_KEY": "",
+            }
             process = subprocess.Popen(args, cwd=root, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
             try:
                 deadline = time.monotonic() + 10
