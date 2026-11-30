@@ -14,8 +14,9 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -29,10 +30,10 @@ from pydantic import BaseModel, Field
 
 from dweather.cache import Cache, CacheEntry
 from dweather.city_labels import medium_name, saved_names
-from dweather.config import Config, FutureConfigVersion, config_is_invalid, load_config, save_config
+from dweather.config import Config, ConfigSnapshot, FutureConfigVersion, load_config, read_config_snapshot, save_config
 from dweather.dismissals import read_dismissals, update_dismissals
 from dweather.errors import error_message, error_response
-from dweather.fsutil import atomic_write
+from dweather.fsutil import atomic_write, file_stamp
 from dweather.geo import city_from_candidate, guess_city, host_country, resolve_city, search_cities
 from dweather.models import City, WeatherData
 from dweather.network import lan_addresses, trusted_address
@@ -61,6 +62,7 @@ cache = Cache(ROOT / "cache")
 config_lock = threading.Lock()
 key_lock = threading.Lock()
 key_verify_lock = threading.Lock()
+notice_lock = threading.Lock()
 key_validation: dict[str, tuple[str, float]] = {}
 KEY_VERIFICATION_TTL = 900
 KEY_VERIFICATION_COOLDOWN = 5
@@ -74,7 +76,6 @@ running_server = None
 control_token: str | None = None
 control_path: Path | None = None
 session_token = secrets.token_urlsafe(32)
-IDLE_SECONDS = 3600
 IDLE_POLL_SECONDS = 1
 
 
@@ -90,6 +91,12 @@ def find_city(current: Config, city_id: str | None) -> City | None:
 
 def cached_weather_entry(current: Config, city_id: str) -> CacheEntry | None:
     return cache.get(f"timeline:{current.units}:{city_id}", ttl_seconds=current.weather_ttl_seconds)
+
+
+def normalize_for_cache(data: dict) -> WeatherData:
+    forecast = normalize(data)
+    days = tuple(replace(day, hours=tuple(day.hours)) for day in forecast.days)
+    return replace(forecast, days=days, alerts=tuple(forecast.alerts))
 
 
 class RequestActivity:
@@ -115,36 +122,20 @@ activity = RequestActivity()
 
 
 def background_features_enabled(path: Path) -> bool | None:
-    """Read only the two flags; return unknown on errors without repairing the file."""
+    """Read the background policy without repairing settings."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return False
-    except (OSError, ValueError):
+        return read_config_snapshot(path).background_enabled
+    except OSError:
         return None
-    if not isinstance(data, dict):
-        return None
-    refresh = data.get("background_refresh", False)
-    notifications = data.get("warning_notifications", False)
-    if type(refresh) is not bool or type(notifications) is not bool:
-        return None
-    return refresh or notifications
 
 
 def idle_timeout_seconds(path: Path) -> int | None:
     """Read the timeout without repairing or writing settings."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return IDLE_SECONDS
-    except (OSError, ValueError):
+        minutes = read_config_snapshot(path).idle_minutes
+    except OSError:
         return None
-    if not isinstance(data, dict):
-        return None
-    minutes = data.get("idle_shutdown_minutes", 60)
-    if type(minutes) is not int or (minutes != 0 and not 5 <= minutes <= 1440):
-        return None
-    return minutes * 60
+    return minutes * 60 if minutes is not None else None
 
 
 async def stop_when_idle(server, tracker):
@@ -261,8 +252,8 @@ async def handle_future_config(request: Request, exc: FutureConfigVersion):
 async def local_guard(request: Request, call_next):
     host = request.headers.get("host", "").split(":")[0].lower()
     peer = request.client.host if request.client else ""
-    addresses = await asyncio.to_thread(lan_addresses)
-    if not trusted_address(peer) or host not in {"127.0.0.1", "localhost", *addresses}:
+    valid_host = host in {"127.0.0.1", "localhost"} or host in await asyncio.to_thread(lan_addresses)
+    if not trusted_address(peer) or not valid_host:
         response = error_response("E_HOST")
     else:
         origin = request.headers.get("origin")
@@ -356,6 +347,7 @@ def save_api_key(payload: dict):
             set_key(ROOT / ".env", "VISUAL_CROSSING_API_KEY", key, quote_mode="always")
             os.environ["VISUAL_CROSSING_API_KEY"] = key
             key_validation.clear()
+            _file_key_set.cache_clear()
             cache.credentials_changed()
             if background_worker:
                 background_worker.wake()
@@ -456,34 +448,70 @@ def weather_payload(forecast: WeatherData, current: Config) -> dict:
 
 @app.get("/api/config")
 def config():
-    return config_payload(read_config())
+    snapshot = config_snapshot()
+    return config_payload(snapshot.config(), snapshot)
 
 
-def config_payload(current: Config) -> dict:
+def config_snapshot() -> ConfigSnapshot:
+    with config_lock:
+        return read_config_snapshot(CONFIG_PATH)
+
+
+@lru_cache(maxsize=1)
+def _file_key_set(path: Path, _stamp: tuple[int, ...] | None) -> bool:
+    file_key = dotenv_values(path).get("VISUAL_CROSSING_API_KEY")
+    return bool(file_key and file_key.strip())
+
+
+@lru_cache(maxsize=1)
+def _backup_paths(root: Path, _directory_stamp: tuple[int, ...]) -> tuple[Path, ...]:
+    return (*root.glob("config.json.bad*"), *root.glob("config.json.premigration*"))
+
+
+@lru_cache(maxsize=1)
+def _backup_notice(config_mtime: float | None, backups: tuple[tuple[Path, float], ...]) -> str | None:
+    corrupt = [item for item in backups if item[0].name.startswith("config.json.bad")
+               and (config_mtime is None or item[1] > config_mtime)]
+    if corrupt:
+        latest, _ = max(reversed(corrupt), key=lambda item: item[1])
+        return f"Invalid configuration backed up to {latest}; defaults loaded. (E_CONFIG_CORRUPT)"
+    migrations = [item for item in backups if item[0].name.startswith("config.json.premigration")]
+    if migrations:
+        latest, _ = max(reversed(migrations), key=lambda item: item[1])
+        return f"Settings upgraded; backup: {latest}."
+    return None
+
+
+def config_notice(snapshot: ConfigSnapshot) -> str | None:
+    if snapshot.invalid:
+        return error_message("E_CONFIG_CORRUPT", root=ROOT)
+    root = ROOT.resolve()
+    with notice_lock:
+        try:
+            paths = _backup_paths(root, file_stamp(root.stat()))
+        except FileNotFoundError:
+            return None
+        backups = []
+        for path in paths:
+            with contextlib.suppress(FileNotFoundError):
+                backups.append((path, path.stat().st_mtime))
+        mtime = snapshot.mtime_ns / 1e9 if snapshot.mtime_ns is not None else None
+        return _backup_notice(mtime, tuple(backups))
+
+
+def config_payload(current: Config, snapshot: ConfigSnapshot) -> dict:
     data = asdict(current)
     data["cities"] = [{**asdict(city), "id": city.id} for city in current.cities]
     data["api_key_set"] = bool(os.environ.get("VISUAL_CROSSING_API_KEY"))
     data["api_key_status"] = key_status()
-    file_key = dotenv_values(ROOT / ".env").get("VISUAL_CROSSING_API_KEY")
-    data["api_key_file_set"] = bool(file_key and file_key.strip())
-    backups = sorted(
-        (
-            p
-            for p in ROOT.glob("config.json.bad*")
-            if not CONFIG_PATH.exists() or p.stat().st_mtime > CONFIG_PATH.stat().st_mtime
-        ),
-        key=lambda p: p.stat().st_mtime,
-    )
-    migrations = sorted(ROOT.glob("config.json.premigration*"), key=lambda p: p.stat().st_mtime)
-    data["config_notice"] = (
-        error_message("E_CONFIG_CORRUPT", root=ROOT)
-        if config_is_invalid(CONFIG_PATH)
-        else f"Invalid configuration backed up to {backups[-1]}; defaults loaded. (E_CONFIG_CORRUPT)"
-        if backups
-        else f"Settings upgraded; backup: {migrations[-1]}."
-        if migrations
-        else None
-    )
+    with key_lock:
+        path = (ROOT / ".env").resolve()
+        try:
+            stamp = file_stamp(path.stat())
+        except FileNotFoundError:
+            stamp = None
+        data["api_key_file_set"] = _file_key_set(path, stamp)
+    data["config_notice"] = config_notice(snapshot)
     return data
 
 
@@ -850,39 +878,43 @@ def refresh_weather(city_id: str, request: RefreshRequest):
 def readings():
     """Return cached current conditions only; never make a provider request."""
     current = read_config()
-    return {"units": current.units, "readings": cached_readings(current)}
+    return {"units": current.units, "readings": cached_readings(cached_forecasts(current))}
 
 
-def cached_readings(current: Config) -> dict:
-    result = {}
-    for city in current.cities:
-        entry = cached_weather_entry(current, city.id)
-        if not entry:
-            continue
-        try:
-            forecast = normalize(entry.data)
-            result[city.id] = {
-                "current": asdict(forecast.current),
-                "timezone": forecast.timezone,
-                "stale": entry.stale,
-            }
-        except (KeyError, TypeError, ValueError):
-            continue
-    return result
+def cached_forecasts(current: Config) -> dict[str, CacheEntry]:
+    return {
+        city.id: entry
+        for city in current.cities
+        if (entry := cache.get_normalized(
+            f"timeline:{current.units}:{city.id}", normalize_for_cache,
+            ttl_seconds=current.weather_ttl_seconds,
+        )) is not None
+    }
+
+
+def cached_readings(entries: dict[str, CacheEntry]) -> dict:
+    return {
+        city_id: {
+            "current": asdict(entry.data.current), "timezone": entry.data.timezone, "stale": entry.stale,
+        }
+        for city_id, entry in entries.items()
+    }
 
 
 @app.get("/api/bootstrap")
 def bootstrap():
     """Return initial preferences and cached weather without contacting the provider."""
-    current = read_config()
-    preferences = config_payload(current)
-    readings_by_city = cached_readings(current)
+    snapshot = config_snapshot()
+    current = snapshot.config()
+    preferences = config_payload(current, snapshot)
+    entries = cached_forecasts(current)
+    readings_by_city = cached_readings(entries)
     selected = current.home_city or current.selected_city or (current.cities[0].id if current.cities else None)
-    entry = cached_weather_entry(current, selected) if selected else None
+    entry = entries.get(selected) if selected else None
     cached_weather = None
     if entry:
         try:
-            data = weather_payload(normalize(entry.data), current)
+            data = weather_payload(entry.data, current)
             cached_weather = {"weather": data, "updated_at": entry.updated_at, "stale": entry.stale, "error": None}
         except (KeyError, TypeError, ValueError):
             pass

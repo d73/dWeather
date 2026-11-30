@@ -1,5 +1,6 @@
 """Types for the provider data used by the dashboard."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 
@@ -37,7 +38,7 @@ class DailyItem:
     sunrise_epoch: int | None = None
     sunset_epoch: int | None = None
     moon_phase: float | None = None
-    hours: list[HourlyItem] = field(default_factory=list)
+    hours: Sequence[HourlyItem] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -72,5 +73,5 @@ class WeatherData:
     city: City
     timezone: str | None
     current: CurrentConditions
-    days: list[DailyItem]
-    alerts: list[Alert]
+    days: Sequence[DailyItem]
+    alerts: Sequence[Alert]

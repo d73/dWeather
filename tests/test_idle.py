@@ -7,9 +7,33 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from dweather import server
+from dweather.config import Config, save_config
 
 
 class IdleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unchanged_idle_ticks_do_not_reopen_config(self):
+        process = SimpleNamespace(should_exit=False)
+        tracker = server.RequestActivity()
+        ticks = 0
+
+        async def tick(_interval):
+            nonlocal ticks
+            ticks += 1
+            process.should_exit = ticks >= 3
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            save_config(path, Config())
+            self.assertEqual(server.idle_timeout_seconds(path), 3600)
+            with (
+                patch.object(server, "CONFIG_PATH", path),
+                patch.object(server.asyncio, "sleep", side_effect=tick),
+                patch.object(Path, "open", autospec=True, side_effect=Path.open) as opener,
+            ):
+                await server.stop_when_idle(process, tracker)
+            self.assertEqual(ticks, 3)
+            opener.assert_not_called()
+
     async def test_shutdown_waits_for_activity_and_active_requests(self):
         tracker = server.RequestActivity()
         process = SimpleNamespace(should_exit=False)

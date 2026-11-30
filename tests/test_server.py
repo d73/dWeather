@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from dweather import server
 from dweather.cache import Cache, CacheEntry
-from dweather.config import Config
+from dweather.config import Config, ConfigSnapshot, save_config
 from dweather.models import City
 
 
@@ -245,8 +245,10 @@ class ServerTests(unittest.TestCase):
                 "resolvedAddress": city.name, "latitude": city.latitude, "longitude": city.longitude,
                 "currentConditions": {"conditions": "Rain", "icon": "rain", "temp": 45},
             })
-        with patch.object(server, "load_config", side_effect=[old, new, new]):
+        snapshots = [ConfigSnapshot(old), ConfigSnapshot(new)]
+        with patch.object(server, "read_config_snapshot", side_effect=snapshots) as read:
             initial = self.client.get("/api/bootstrap").json()
+        read.assert_called_once()
         self.assertEqual(initial["config"]["home_city"], first.id)
         self.assertEqual(list(initial["readings"]), [first.id])
         self.assertEqual(initial["weather"]["weather"]["city"]["name"], first.name)
@@ -256,6 +258,102 @@ class ServerTests(unittest.TestCase):
         self.assertIn(first.name, rendered.json()["xml"])
         self.assertNotIn(second.name, rendered.json()["xml"])
         self.assertNotIn('placement="background"', rendered.json()["xml"])
+
+    def replace_file_preserving_mtime(self, path: Path, text: str):
+        stat = path.stat()
+        replacement = path.with_suffix(".replacement")
+        replacement.write_text(text, encoding="utf-8")
+        self.assertEqual(replacement.stat().st_size, stat.st_size)
+        os.utime(replacement, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        os.replace(replacement, path)
+
+    def test_config_cache_reads_once_and_detects_same_size_same_mtime_replacement(self):
+        path = self.root / "config.json"
+        save_config(path, Config(theme="dark", ignore_warning_words=["Wind"]))
+        with patch("dweather.config.json.load", wraps=server.json.load) as load:
+            self.assertEqual(self.client.get("/api/bootstrap").json()["config"]["theme"], "dark")
+            self.assertEqual(self.client.get("/api/config").json()["theme"], "dark")
+            edited = server.read_config()
+            edited.ignore_warning_words.append("Flood")
+            self.assertEqual(server.read_config().ignore_warning_words, ["Wind"])
+            self.assertEqual(load.call_count, 1)
+            self.replace_file_preserving_mtime(path, path.read_text(encoding="utf-8").replace(
+                '"theme": "dark"', '"theme": "oops"'
+            ))
+            fallback = self.client.get("/api/config").json()
+            self.assertEqual(fallback["theme"], "system")
+            self.assertIn("E_CONFIG_CORRUPT", fallback["config_notice"])
+            self.assertEqual(load.call_count, 2)
+            self.assertFalse((self.root / "config.json.bad").exists())
+            self.replace_file_preserving_mtime(path, path.read_text(encoding="utf-8").replace(
+                '"version": 1', '"version": 9'
+            ))
+            newer = self.client.get("/api/config")
+            self.assertEqual(newer.status_code, 409)
+            self.assertIn("E_CONFIG_NEWER", newer.text)
+            self.assertEqual(load.call_count, 3)
+
+    def test_config_notice_and_env_invalidate_independently(self):
+        config_path = self.root / "config.json"
+        save_config(config_path, Config())
+        env_path = self.root / ".env"
+        env_path.write_text("VISUAL_CROSSING_API_KEY=  \n", encoding="utf-8")
+        with (
+            patch.object(Path, "glob", autospec=True, side_effect=Path.glob) as glob,
+            patch.object(server, "dotenv_values", wraps=dotenv_values) as dotenv,
+        ):
+            self.assertFalse(self.client.get("/api/config").json()["api_key_file_set"])
+            self.assertIsNone(self.client.get("/api/config").json()["config_notice"])
+            self.assertEqual((glob.call_count, dotenv.call_count), (2, 1))
+            backup = self.root / "config.json.bad"
+            backup.touch()
+            newer = config_path.stat().st_mtime_ns + 2_000_000_000
+            os.utime(backup, ns=(newer, newer))
+            self.assertIn(backup.name, self.client.get("/api/config").json()["config_notice"])
+            self.assertEqual((glob.call_count, dotenv.call_count), (4, 1))
+            older = config_path.stat().st_mtime_ns - 2_000_000_000
+            os.utime(backup, ns=(older, older))
+            self.assertIsNone(self.client.get("/api/config").json()["config_notice"])
+            self.assertEqual((glob.call_count, dotenv.call_count), (4, 1))
+            self.replace_file_preserving_mtime(env_path, "VISUAL_CROSSING_API_KEY=ab\n")
+            self.assertTrue(self.client.get("/api/config").json()["api_key_file_set"])
+            self.assertEqual(dotenv.call_count, 2)
+
+    def test_forecast_cache_reuses_normalization_until_write_replacement_or_clear(self):
+        city = City("Original", 1, 2)
+        save_config(self.root / "config.json", Config(cities=[city], home_city=city.id, refresh_minutes=15))
+        key = f"timeline:imperial:{city.id}"
+        data = {"latitude": 1, "longitude": 2, "currentConditions": {"temp": 52}}
+        server.cache.put(key, data, now=100)
+        with (
+            patch.object(server, "normalize", wraps=server.normalize) as normalize,
+            patch("dweather.cache.time.time", return_value=999) as clock,
+        ):
+            first = self.client.get("/api/bootstrap").json()
+            self.assertEqual(first["weather"]["weather"]["current"]["temperature"], 52)
+            self.assertFalse(first["readings"][city.id]["stale"])
+            clock.return_value = 1000
+            self.assertTrue(self.client.get("/api/readings").json()["readings"][city.id]["stale"])
+            self.assertEqual(normalize.call_count, 1)
+            path = server.cache._path(key)
+            self.replace_file_preserving_mtime(
+                path, path.read_text(encoding="utf-8").replace('"temp": 52', '"temp": 53')
+            )
+            updated = self.client.get("/api/bootstrap").json()
+            self.assertEqual(updated["weather"]["weather"]["current"]["temperature"], 53)
+            self.assertEqual(updated["readings"][city.id]["current"]["temperature"], 53)
+            self.assertEqual(normalize.call_count, 2)
+            server.cache.put(key, data, now=999)
+            self.assertEqual(self.client.get("/api/readings").json()["readings"][city.id]["current"]["temperature"], 52)
+            self.assertEqual(normalize.call_count, 3)
+            self.assertEqual(self.client.post("/api/cache/clear").status_code, 200)
+            cleared = self.client.get("/api/bootstrap").json()
+            self.assertIsNone(cleared["weather"])
+            self.assertEqual(cleared["readings"], {})
+            self.assertEqual(normalize.call_count, 3)
+            server.cache.put(key, data, now=1000)
+            self.client.get("/api/bootstrap")
+            self.assertEqual(normalize.call_count, 4)
 
     def test_request_ttl_does_not_replace_the_shared_cache_default(self):
         city = City("Original", 1, 2)
@@ -279,6 +377,25 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/settings", json={"unknown": 1}).status_code, 400)
         self.assertEqual(self.client.get("/api/weather/999").status_code, 404)
         self.assertEqual(self.client.get("/").headers["x-content-type-options"], "nosniff")
+
+    def test_loopback_skips_lan_discovery_but_keeps_all_guards(self):
+        with patch.object(server, "lan_addresses", return_value=["192.168.1.5"]) as addresses:
+            health = self.client.get("/api/health")
+            self.assertEqual(health.status_code, 200)
+            self.assertEqual(health.headers["x-content-type-options"], "nosniff")
+            self.assertIn("E_ORIGIN", self.client.get("/api/health", headers={"origin": "https://other"}).text)
+            self.assertIn("E_SESSION", self.client.post("/api/cache/clear", headers={"x-dweather-session": ""}).text)
+            untrusted = TestClient(server.app, base_url="http://localhost", client=("8.8.8.8", 123))
+            try:
+                self.assertIn("E_HOST", untrusted.get("/api/health").text)
+            finally:
+                untrusted.close()
+            addresses.assert_not_called()
+            result = self.client.get(
+                "/api/health", headers={"host": "192.168.1.5", "origin": "http://192.168.1.5"}
+            )
+            self.assertEqual(result.status_code, 200)
+            addresses.assert_called_once()
 
     def test_lan_guard(self):
         with patch.object(server, "lan_addresses", return_value=["192.168.1.10"]):
