@@ -6,16 +6,18 @@ import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from dweather.network import lan_addresses
-from dweather.paths import PROJECT_ROOT, data_root
+from dweather.paths import PROJECT_ROOT, configured_port, data_root
 from dweather.usage import LOG, configure_usage
 
 ROOT = data_root()
 OPENER = build_opener(ProxyHandler({}))
+MAX_LAN_PROBES = 4
 
 
 def listening(port: int) -> bool:
@@ -88,13 +90,21 @@ def start(port: int) -> None:
 
 def print_addresses(port: int) -> None:
     print(f"Local: http://127.0.0.1:{port}")
-    for address in lan_addresses():
+
+    def reachable_url(address: str) -> str | None:
+        url = f"http://{address}:{port}"
         try:
-            with OPENER.open(f"http://{address}:{port}/api/health", timeout=1) as response:
+            with OPENER.open(f"{url}/api/health", timeout=1) as response:
                 if response.status == 200 and json.load(response).get("ok") is True:
-                    print(f"LAN: http://{address}:{port}")
+                    return url
         except (OSError, ValueError, URLError):
-            continue
+            pass
+        return None
+
+    with ThreadPoolExecutor(max_workers=MAX_LAN_PROBES) as executor:
+        for url in executor.map(reachable_url, lan_addresses()):
+            if url is not None:
+                print(f"LAN: {url}")
 
 
 def stop(port: int) -> None:
@@ -116,9 +126,7 @@ def main() -> int:
     try:
         if len(sys.argv) != 2 or sys.argv[1] not in {"start", "stop"}:
             raise ValueError("Use start or stop")
-        port = int(os.environ.get("DWEATHER_PORT", "8766"))
-        if not 1 <= port <= 65535:
-            raise ValueError("DWEATHER_PORT must be between 1 and 65535")
+        port = configured_port()
         configure_usage(ROOT)
         action = sys.argv[1]
         operation = os.environ.get("DWEATHER_LAUNCH_ACTION", action)

@@ -83,6 +83,48 @@ class DataTests(unittest.TestCase):
                 cache.put("x", {})
             self.assertEqual(path.read_text(encoding="utf-8"), newer)
 
+    def test_cache_reuses_known_write_but_checks_external_replacement(self):
+        with TemporaryDirectory() as directory:
+            cache = Cache(Path(directory))
+            entry = cache._path("x")
+            entry.write_text('{"version": 1, "updated_at": 1, "data": {}}', encoding="utf-8")
+            with patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read_text:
+                cache.put("x", {}, now=1)
+                cache.put("x", {}, now=2)
+                read_text.assert_called_once_with(entry, encoding="utf-8")
+
+            original = entry.stat()
+            newer = entry.read_text(encoding="utf-8").replace('"version": 1', '"version": 2')
+            replacement = entry.with_suffix(".replacement")
+            replacement.write_text(newer, encoding="utf-8")
+            os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+            replacement.replace(entry)
+            self.assertEqual((entry.stat().st_size, entry.stat().st_mtime_ns),
+                             (original.st_size, original.st_mtime_ns))
+            with self.assertRaisesRegex(ValueError, "newer dWeather version"):
+                cache.put("x", {})
+            self.assertEqual(entry.read_text(encoding="utf-8"), newer)
+
+    def test_cache_checks_files_after_directory_change_deletion_and_clear(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = Cache(root)
+            cache.put("x", {})
+            cache.directory = root / "other"
+            cache.directory.mkdir()
+            path = cache._path("x")
+            newer = '{"version":2,"updated_at":1,"data":{}}'
+            path.write_text(newer, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "newer dWeather version"):
+                cache.put("x", {})
+            path.unlink()
+            cache.put("x", {"after_deletion": True})
+            self.assertEqual(cache.get("x").data, {"after_deletion": True})
+            cache.clear()
+            path.write_text(newer, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "newer dWeather version"):
+                cache.put("x", {})
+
     def test_timeline_encodes_location_and_units(self):
         urls = []
         timeline("New York, NY", "metric", api_key="secret", fetch=lambda url: urls.append(url) or {})

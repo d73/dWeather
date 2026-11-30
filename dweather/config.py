@@ -1,12 +1,11 @@
 """Validated JSON preferences, written atomically."""
 
 import json
-import os
 import shutil
-import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from dweather.fsutil import atomic_write
 from dweather.models import City
 
 
@@ -160,13 +159,4 @@ def save_config(path: Path, config: Config, *, backup_legacy: bool = True) -> No
         if version == 0 and backup_legacy:
             shutil.copy2(path, _backup_path(path, ".premigration"))
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp_name = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temp:
-            temp_name = temp.name
-            json.dump(asdict(config), temp, indent=2, ensure_ascii=False)
-            temp.write("\n")
-        os.replace(temp_name, path)
-    finally:
-        if temp_name and os.path.exists(temp_name):
-            os.unlink(temp_name)
+    atomic_write(path, json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n")
