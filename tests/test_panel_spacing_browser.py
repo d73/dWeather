@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 import pytest
+from browser_helpers import chrome_path
 from playwright.sync_api import sync_playwright
 
 
@@ -10,8 +11,8 @@ from playwright.sync_api import sync_playwright
 @pytest.mark.skipif(os.name != "nt", reason="Uses locally installed Chrome")
 def test_panel_gaps_match_across_responsive_layouts():
     root = Path(__file__).resolve().parents[1] / "dweather" / "web"
-    chrome = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
-    if not chrome.is_file():
+    chrome = chrome_path()
+    if chrome is None:
         pytest.skip("Chrome not installed")
     html = """<div class="layout"><aside id="city-sidebar">Cities</aside><div id="sidebar-resize" class="sidebar-resize"></div><main><div id="dashboard"><section class="panel">Current</section>
       <section class="panel">Hourly</section><div class="bottom">

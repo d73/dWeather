@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+from browser_helpers import chrome_path
 from playwright.sync_api import sync_playwright
 
 
@@ -13,8 +14,8 @@ def test_hero_alignment_and_responsive_layout():
     root = Path(__file__).resolve().parents[1] / "dweather" / "web"
     html = (root / "index.html").read_text(encoding="utf-8")
     hero = re.search(r'<section class="panel hero">.*?</section>', html, re.DOTALL).group()
-    chrome = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
-    if not chrome.is_file():
+    chrome = chrome_path()
+    if chrome is None:
         pytest.skip("Chrome not installed")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=str(chrome))

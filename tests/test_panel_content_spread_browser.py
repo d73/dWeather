@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 import pytest
+from browser_helpers import chrome_path
 from playwright.sync_api import sync_playwright
 
 
@@ -10,8 +11,8 @@ from playwright.sync_api import sync_playwright
 @pytest.mark.skipif(os.name != "nt", reason="Uses locally installed Chrome")
 def test_forecast_and_sun_sky_spread_only_when_space_is_available():
     root = Path(__file__).resolve().parents[1] / "dweather" / "web"
-    chrome = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
-    if not chrome.is_file():
+    chrome = chrome_path()
+    if chrome is None:
         pytest.skip("Chrome not installed")
     html = """<div class='bottom user-height' style='--bottom-height:400px'>
       <section class='panel'><h3>10-Day Forecast</h3><div id='days'>

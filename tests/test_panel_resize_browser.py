@@ -3,14 +3,16 @@ import os
 from pathlib import Path
 
 import pytest
+from browser_helpers import chrome_path
 from playwright.sync_api import sync_playwright
+
 
 @pytest.mark.integration
 @pytest.mark.skipif(os.name != "nt", reason="Uses locally installed Chrome")
 def test_panel_resize_and_persistence():
     root = Path(__file__).resolve().parents[1] / "dweather" / "web"
-    chrome = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
-    if not chrome.is_file():
+    chrome = chrome_path()
+    if chrome is None:
         pytest.skip("Chrome not installed")
     html = """<style>body {margin:0} #city-sidebar {height:800px;width:250px;position:absolute;left:0;top:0}
     .panel {height:180px} #dashboard > section {margin-bottom:14px}
@@ -63,8 +65,8 @@ def test_panel_resize_and_persistence():
 @pytest.mark.skipif(os.name != "nt", reason="Uses locally installed Chrome")
 def test_real_dashboard_can_shrink_and_regrow_without_page_scroll():
     root = Path(__file__).resolve().parents[1] / "dweather" / "web"
-    chrome = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
-    if not chrome.is_file():
+    chrome = chrome_path()
+    if chrome is None:
         pytest.skip("Chrome not installed")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=str(chrome))
