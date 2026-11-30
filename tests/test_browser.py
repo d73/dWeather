@@ -4,7 +4,6 @@ import json
 import os
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -12,7 +11,8 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import pytest
-from browser_helpers import chrome_path
+from browser_helpers import browser_server_command, chrome_path
+from browser_server import TOAST_LOG
 from playwright.sync_api import sync_playwright
 
 from dweather.cache import Cache
@@ -55,7 +55,7 @@ class BrowserTests(unittest.TestCase):
                 "VISUAL_CROSSING_API_KEY": "",
             }
             process = subprocess.Popen(
-                [sys.executable, "-m", "dweather.server"],
+                browser_server_command(),
                 cwd=project,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -707,6 +707,16 @@ class BrowserTests(unittest.TestCase):
                             self.assertEqual(page.locator("#idle-minutes").input_value(), "0")
                             self.assertTrue(page.locator("#idle-minutes").is_disabled())
                             self.assertEqual(json.loads((root / "config.json").read_text())["idle_shutdown_minutes"], 0)
+                            if toggle == "warning-notifications":
+                                deadline = time.monotonic() + 10
+                                while not (root / "alert-state.json").is_file():
+                                    if time.monotonic() >= deadline:
+                                        self.fail("The worker did not record a sent warning")
+                                    time.sleep(0.05)
+                                sent = [json.loads(line) for line in (root / TOAST_LOG).read_text(
+                                    encoding="utf-8"
+                                ).splitlines()]
+                                self.assertEqual(sent, [{"city": city.name, "event": "Wind Advisory"}])
                             page.locator(f"#{toggle}").uncheck()
                             page.wait_for_function(
                                 "() => document.querySelector('#settings-status').dataset.state === 'saved'"
