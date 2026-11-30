@@ -1,0 +1,33 @@
+[project]
+name = "dweather"
+version = "0.1.0"
+description = "A local weather dashboard"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+    "python-dotenv>=1.0",
+    "windows-toasts>=1.3.1; sys_platform == 'win32'",
+    "tzdata>=2026.6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.11",
+    "httpx>=0.27",
+    "playwright>=1.48",
+    "pillow>=10",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not integration'"
+markers = ["integration: starts real subprocesses and requires a spare port"]

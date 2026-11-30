@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>dWeather</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=sun" />
+    <link rel="alternate icon" href="/static/favicon.ico?v=sun" />
+    <script src="/static/usage.js"></script>
+    <script src="/static/theme-init.js"></script>
+    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="/static/sun-sky.css" />
+    <link rel="stylesheet" href="/static/typography.css" />
+    <link rel="stylesheet" href="/static/panel-resize.css" />
+  </head>
+  <body>
+    <div class="layout">
+      <aside id="city-sidebar">
+        <h1>☁ dWeather</h1>
+        <form id="search" class="search-form">
+          <label class="sr" for="query">Search for a city</label
+          ><input
+            id="query"
+            class="search-input"
+            aria-label="Search for a city or postal code"
+            placeholder="Search city..."
+            title="Search uses Open-Meteo; ipapi.co receives the host's public IP to prioritize its country"
+            required
+          /><button title="Add city" aria-label="Add city">⌕</button>
+        </form>
+        <div id="cities" class="city-list"></div>
+        <section class="sidebar-warnings" aria-label="Weather warnings and notices">
+          <div id="warning-tray" class="warning-tray" aria-hidden="true" inert>
+            <div class="warning-tray-heading"><span>Warnings &amp; notices</span><button type="button" id="warning-collapse" title="Collapse warnings" aria-label="Collapse warnings">▾</button></div>
+            <div id="notice" class="notice" role="status"></div>
+            <div id="worker-warning" class="alert" hidden role="status"></div>
+            <div id="config-warning" class="alert" hidden><span id="config-message"></span><button id="dismiss-config" title="Dismiss notice" aria-label="Dismiss notice">✕</button></div>
+            <div id="alerts"></div>
+          </div>
+          <div class="warning-controls" id="warning-controls"></div>
+        </section>
+        <div class="side-actions">
+          <div class="utility-segment" role="group" aria-label="Temperature units">
+            <button type="button" data-dock-units="imperial" aria-label="Fahrenheit (°F)" title="Fahrenheit (°F)" aria-pressed="false">°F</button>
+            <button type="button" data-dock-units="metric" aria-label="Celsius (°C)" title="Celsius (°C)" aria-pressed="false">°C</button>
+          </div>
+          <div class="utility-segment" role="group" aria-label="Color mode">
+            <button type="button" data-dock-theme="system" aria-label="System mode" title="System mode" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
+            <button type="button" data-dock-theme="light" aria-label="Day mode" title="Day mode" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg></button>
+            <button type="button" data-dock-theme="dark" aria-label="Night mode" title="Night mode" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M19 15A8 8 0 0 1 9 5a8 8 0 1 0 10 10z"/></svg></button>
+          </div>
+          <button type="button" id="settings-open" title="Settings" aria-label="Settings" class="utility-settings"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
+        </div>
+      </aside>
+      <div id="sidebar-resize" class="sidebar-resize" role="separator" tabindex="0" aria-label="Resize city sidebar" aria-controls="city-sidebar" aria-orientation="vertical" title="Drag to resize"></div>
+      <main>
+        <section id="empty" class="panel" hidden>
+          <h2>Welcome to dWeather</h2>
+          <p>
+            Search for a city to begin. Search uses ipapi.co to prioritize the host country;
+            it receives the host's public IP address. You can also use it to guess your city.
+          </p>
+          <button id="locate" title="Guess my city" aria-label="Guess my city">
+            📍
+          </button>
+          <p id="key-note"></p>
+        </section>
+        <div id="dashboard" hidden>
+          <section class="panel hero">
+            <div class="hero-main">
+              <h2 id="city-name" class="hero-city-name"></h2>
+              <div class="hero-summary" tabindex="0">
+                <div class="hero-weather">
+                  <span id="hero-icon" class="big-icon"></span>
+                  <strong id="temperature"></strong>
+                  <div class="hero-description">
+                    <div id="condition"></div>
+                    <small id="high-low"></small>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div id="metrics" class="metrics"></div>
+            <div class="hero-updated">
+              <div class="hero-update-line"><small id="updated"></small><button id="refresh" class="hero-refresh" title="Refresh weather" aria-label="Refresh weather">↻</button></div>
+            </div>
+          </section>
+          <section class="panel">
+            <h3>
+              <span title="Hourly forecast" aria-label="Hourly forecast"
+                >◷</span
+              >
+              24-Hour Forecast
+            </h3>
+            <div id="hours" class="hours"></div>
+          </section>
+          <div class="bottom">
+            <section class="panel">
+              <h3>
+                <span title="Daily forecast" aria-label="Daily forecast"
+                  >▦</span
+                >
+                10-Day Forecast
+              </h3>
+              <div id="days"></div>
+            </section>
+            <section class="panel">
+              <div class="chart-heading">
+                <h3>
+                  <span title="Temperature and precipitation chart" aria-label="Temperature and precipitation chart">▥</span>
+                  10-Day Temperature &amp; Precipitation
+                </h3>
+                <small class="chart-legend"><span class="legend-high">●</span> High <span class="legend-low">●</span> Low</small>
+              </div>
+              <div id="chart" class="chart"></div>
+            </section>
+            <section class="panel sun-sky" aria-labelledby="sun-sky-title">
+              <div class="sun-sky-heading"><h3 id="sun-sky-title"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg> Sun &amp; Sky</h3></div>
+              <div class="sun-sky-solar"><div class="sun-sky-arc"><svg viewBox="0 0 240 132" role="img" aria-label="Daylight progress"><defs><linearGradient id="sun-sky-gradient"><stop stop-color="#fde047"/><stop offset="1" stop-color="#f97316"/></linearGradient><linearGradient id="sun-sky-fill-gradient" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fde047" stop-opacity=".2"/><stop offset="1" stop-color="#fde047" stop-opacity="0"/></linearGradient></defs><path id="sun-sky-fill" class="sun-sky-fill"/><path class="sun-sky-track" d="M20 110 A100 100 0 0 1 220 110"/><path id="sun-sky-elapsed" class="sun-sky-elapsed" d="M20 110 A100 100 0 0 1 220 110" pathLength="100"/><path class="sun-sky-horizon" d="M12 110H228"/><circle id="sun-sky-sun" cx="20" cy="110" r="6" hidden/></svg><div id="sun-sky-countdown" class="sun-sky-countdown">Daylight unavailable</div><div class="sun-sky-times"><span id="sun-sky-sunrise" title="Sunrise">—</span><span id="sun-sky-sunset" title="Sunset">—</span></div></div><div class="sun-sky-badge"><span>Daylight = <span id="sun-sky-duration">—</span></span><span>Night = <span id="sun-sky-night">—</span></span></div></div>
+              <div class="sun-sky-grid">
+                <div class="sun-sky-metric sun-sky-dew-card" title="A measure of air moisture. Higher dew points generally feel muggier."><svg class="sun-sky-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3C9 8 5 12 5 16a7 7 0 0 0 14 0c0-4-4-8-7-13z"/></svg><span><span class="sun-sky-metric-label">Dew point</span><strong id="sun-sky-dew">—</strong><small id="sun-sky-comfort"></small></span></div>
+          <div class="sun-sky-metric sun-sky-cloud-card" title="The percentage of sky covered by clouds. More cloud usually means less direct sunshine, not necessarily rain.">
+            <svg class="sun-sky-cloud" viewBox="0 0 24 24" aria-hidden="true">
+              <defs>
+                <path id="sun-sky-cloud-shape" d="M6 19a4.5 4.5 0 0 1-.8-8.9C5.8 7.1 8.1 5 11 5c2.5 0 4.6 1.5 5.5 3.8A5.2 5.2 0 1 1 18 19Z"/>
+                <clipPath id="sun-sky-cloud-clip"><rect id="sun-sky-cloud-fill" x="0" y="19" width="24" height="0"/></clipPath>
+              </defs>
+              <use class="sun-sky-cloud-lit" href="#sun-sky-cloud-shape" clip-path="url(#sun-sky-cloud-clip)"/>
+              <use class="sun-sky-cloud-outline" href="#sun-sky-cloud-shape"/>
+            </svg>
+            <span>Cloud cover<strong id="sun-sky-cloud">-</strong></span>
+          </div>
+                <div class="sun-sky-metric sun-sky-pressure-card" title="The weight of the air above you. Falling pressure can signal unsettled weather; rising pressure can signal improvement. The change is in hPa over approximately three hours."><svg class="sun-sky-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 12l4-5M7 17h10"/></svg><span><span class="sun-sky-metric-label">Pressure</span><strong id="sun-sky-pressure">—</strong><small id="sun-sky-pressure-trend"></small></span></div>
+                <div id="sun-sky-moon-metric" class="sun-sky-metric" title="Moon phase unavailable. Illustration uses a northern-hemisphere orientation."><svg id="sun-sky-moon" class="sun-sky-moon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path id="sun-sky-moon-lit"/></svg><span>Moon<strong id="sun-sky-phase">—</strong></span></div>
+              </div>
+            </section>
+          </div>
+        </div>
+        <footer hidden>
+          Weather data by
+          <a
+            href="https://www.visualcrossing.com/"
+            target="_blank"
+            rel="noreferrer"
+            >Visual Crossing Weather</a
+          >
+        </footer>
+      </main>
+    </div>
+    <dialog id="settings" class="settings-dialog" aria-labelledby="settings-title">
+      <div class="settings-header">
+        <h2 id="settings-title"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg> Settings</h2>
+        <span id="settings-status" class="settings-status" role="status" aria-live="polite"></span>
+        <button type="button" id="settings-close" title="Close settings" aria-label="Close settings" data-tooltip-hover-only>✕</button>
+      </div>
+      <div id="settings-error" class="alert" hidden role="alert"></div>
+      <div class="settings-grid">
+        <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+          <button type="button" id="settings-tab-appearance" role="tab" aria-selected="true" aria-controls="settings-pane-appearance"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg>Appearance</button>
+          <button type="button" id="settings-tab-locations" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-pane-locations"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6 7-12a7 7 0 0 0-14 0c0 6 7 12 7 12z"/><circle cx="12" cy="9" r="2"/></svg>Locations &amp; API <span id="settings-key-dot" class="settings-key-dot" aria-hidden="true"></span></button>
+          <button type="button" id="settings-tab-alerts" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-pane-alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20L12 3zM12 9v4m0 3v.1"/></svg>Alerts &amp; Notices</button>
+          <button type="button" id="settings-tab-refresh" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-pane-refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 14-2M19 15a8 8 0 0 1-14 2"/></svg>Refresh &amp; Startup</button>
+        </div>
+        <section class="settings-card" id="settings-pane-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
+          <h3 id="appearance-title">Appearance</h3>
+          <div class="settings-row"><div class="row-label">Units<small>Choose temperature units</small></div><fieldset class="segment-row"><legend class="sr">Units</legend><div class="segments" role="group" aria-label="Units">
+            <label><input type="radio" name="units" value="imperial"><span>°F Imperial</span></label>
+            <label><input type="radio" name="units" value="metric"><span>°C Metric</span></label>
+          </div></fieldset></div>
+          <div class="settings-row"><div class="row-label">Theme<small>Choose your color mode</small></div><fieldset class="segment-row"><legend class="sr">Theme</legend><div class="segments" role="group" aria-label="Theme">
+            <label title="System mode"><input type="radio" name="theme" value="system"><span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg> System</span></label>
+            <label title="Day mode"><input type="radio" name="theme" value="light"><span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg> Day</span></label>
+            <label title="Night mode"><input type="radio" name="theme" value="dark"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 15A8 8 0 0 1 9 5a8 8 0 1 0 10 10z"/></svg> Night</span></label>
+          </div></fieldset></div>
+          <div class="settings-row"><div class="row-label">Clock format<small>System uses this device’s browser locale</small></div><fieldset class="segment-row"><legend class="sr">Clock format</legend><div class="segments" role="group" aria-label="Clock format">
+            <label title="Follow this device's browser locale"><input type="radio" name="clock_format" value="system"><span>System</span></label>
+            <label title="Use 12-hour time"><input type="radio" name="clock_format" value="12h"><span>12-hour</span></label>
+            <label title="Use 24-hour time"><input type="radio" name="clock_format" value="24h"><span>24-hour</span></label>
+          </div><small id="clock-format-preview" aria-live="polite"></small></fieldset></div>
+          <div class="settings-row" id="weather-background-group"><div class="row-label">Weather artwork<small>Choose where artwork appears</small></div><fieldset class="segment-row"><legend class="sr">Weather artwork</legend><div class="segments" role="group" aria-label="Weather background">
+            <label><input type="radio" name="weather_background" value="off"><span>Off</span></label>
+            <label><input type="radio" name="weather_background" value="cards"><span>Cards</span></label>
+            <label><input type="radio" name="weather_background" value="page"><span>Full page</span></label>
+          </div></fieldset></div>
+        </section>
+        <section class="settings-card" id="settings-pane-locations" role="tabpanel" aria-labelledby="settings-tab-locations" hidden>
+          <h3 id="locations-title">Locations &amp; API</h3>
+          <label class="field">Home city<select id="home-city"></select></label>
+          <div id="settings-key-slot"></div>
+          <div class="settings-maintenance"><small>Clear weather cache</small>
+            <button type="button" id="clear-cache" title="Deletes saved weather for all cities, including forecasts and warnings, and resets panel sizes and divider positions on this device. Saved cities, settings, and your API key are kept." aria-label="Clear weather cache and reset layout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 14-2M19 15a8 8 0 0 1-14 2"/></svg></button>
+          </div>
+        </section>
+        <section class="settings-card" id="settings-pane-alerts" role="tabpanel" aria-labelledby="settings-tab-alerts" hidden>
+          <h3 id="alerts-title">Alerts &amp; Notices</h3>
+          <label class="switch-row">Show weather warnings<input id="show-warnings" type="checkbox" role="switch"></label>
+          <label class="field">Ignore warning keywords<input id="ignore-words" placeholder="wind, frost (comma separated)"></label>
+          <div class="settings-row"><label for="auto-dismiss-seconds" class="row-label">Auto-hide visible notices <small>0 means never</small></label><span class="number-unit"><input id="auto-dismiss-seconds" type="number" min="0" max="3600" required><span>sec</span></span></div>
+          <div class="settings-row"><label for="hidden-notice-seconds" class="row-label">Remove hidden notices <small>0 means on restart or browser refresh</small></label><span class="number-unit"><input id="hidden-notice-seconds" type="number" min="0" max="604800" required><span>sec</span></span></div>
+        </section>
+        <section class="settings-card" id="settings-pane-refresh" role="tabpanel" aria-labelledby="settings-tab-refresh" hidden>
+          <h3 id="refresh-title">Refresh &amp; Startup</h3>
+          <div class="settings-row"><label for="refresh-minutes" class="row-label">Refresh interval <small>How often to fetch fresh weather</small></label><span class="number-unit"><input id="refresh-minutes" type="number" min="15" max="1440" required><span>min</span></span></div>
+          <div class="settings-row"><label for="idle-minutes" class="row-label">Idle stop <small>0 means stay running indefinitely</small></label><span class="number-unit"><input id="idle-minutes" type="number" min="0" max="1440" required><span>min</span></span></div>
+          <label class="switch-row" title="Keeps dWeather running while the page is closed.">Warning notifications when closed<input id="warning-notifications" type="checkbox" role="switch"></label>
+          <label class="switch-row" title="Keeps dWeather running while the page is closed.">Refresh when browser is closed<input id="background-refresh" type="checkbox" role="switch"></label>
+          <label class="switch-row" title="Start dWeather when you sign in">Start on login<input id="start-on-login" type="checkbox" role="switch"></label>
+        </section>
+      </div>
+    </dialog>
+    <script src="/static/weather-chart.js" defer></script>
+    <script src="/static/sidebar-resize.js" defer></script>
+    <script src="/static/panel-resize.js" defer></script>
+    <script src="/static/city-labels.js" defer></script>
+    <script src="/static/hero-icons.js" defer></script>
+    <script src="/static/sun-sky.js" defer></script>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

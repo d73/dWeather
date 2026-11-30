@@ -1,0 +1,43 @@
+.sun-sky { display:grid; grid-template-rows:auto minmax(min-content,1fr) minmax(min-content,1fr); min-width:0; gap:10px; }
+.sun-sky-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:6px; }
+.sun-sky-heading h3 { display:flex; align-items:center; gap:5px; margin:0; }
+.sun-sky-heading svg,.sun-sky-icon { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8; flex:none; }
+.sun-sky-heading svg { color:#d99012; }
+.sun-sky-solar { display:flex; flex-direction:column; justify-content:space-between; min-width:0; border:1px solid var(--line); border-radius:10px; background:color-mix(in srgb,var(--bg) 45%,var(--panel)); padding:8px; }
+.sun-sky-badge { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 8px; border-top:1px solid var(--line); padding-top:7px; font-size:11px; font-variant-numeric:tabular-nums; }
+.sun-sky-arc { position:relative; width:min(100%, 260px); margin:auto; align-self:center; }
+.sun-sky-arc svg { width:100%; display:block; overflow:visible; }
+.sun-sky-fill { fill:url(#sun-sky-fill-gradient); }
+.sun-sky-track { fill:none; stroke:var(--line); stroke-width:4; stroke-dasharray:5 5; }
+.sun-sky-elapsed { fill:none; stroke:url(#sun-sky-gradient); stroke-width:5; stroke-linecap:round; stroke-dasharray:0 100; }
+.sun-sky-horizon { fill:none; stroke:var(--line); stroke-width:1; }
+#sun-sky-sun { fill:#fbbf24; filter:drop-shadow(0 0 4px #fbbf24); }
+#sun-sky-sun[hidden] { display:none; }
+.sun-sky-countdown { position:absolute; left:8%; right:8%; bottom:18%; text-align:center; font-size:12px; color:var(--text); }
+#sun-sky-sunrise { color:#fde047; }
+#sun-sky-sunset { color:#fb923c; }
+body.light #sun-sky-sunrise { color:#805900; }
+body.light #sun-sky-sunset { color:#a34100; }
+.sun-sky-times { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; padding:0 5px; }
+.sun-sky-grid { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); grid-auto-rows:1fr; gap:10px; }
+.sun-sky-dew-card { grid-column:1; grid-row:1; }
+.sun-sky-pressure-card { grid-column:2; grid-row:1; }
+.sun-sky-cloud-card { grid-column:1; grid-row:2; }
+#sun-sky-moon-metric { grid-column:2; grid-row:2; }
+.sun-sky-metric { display:flex; gap:7px; min-width:0; padding:9px; border:1px solid var(--line); border-radius:8px; background:color-mix(in srgb,var(--bg) 45%,var(--panel)); font-size:11px; color:var(--muted); }
+.sun-sky-metric > span { min-width:0; flex:1; }
+.sun-sky-metric strong,.sun-sky-metric small { display:block; overflow-wrap:anywhere; }
+.sun-sky-metric strong { color:var(--text); font-size:14px; margin-top:3px; }
+.sun-sky-metric small { margin-top:2px; }
+.sun-sky-metric-label { display:block; margin-bottom:3px; }
+.sun-sky-pressure-card strong, .sun-sky-pressure-card small,
+.sun-sky-dew-card strong, .sun-sky-dew-card small { display:inline; }
+.sun-sky-pressure-card small, .sun-sky-dew-card small { margin-left:8px; white-space:nowrap; }
+.sun-sky-cloud-card, #sun-sky-moon-metric { align-items:center; }
+.sun-sky-cloud, .sun-sky-moon { width:clamp(24px, 8cqw, 36px); height:auto; flex:none; }
+.sun-sky-cloud-lit { fill:var(--accent); }
+.sun-sky-cloud-outline { fill:none; stroke:var(--muted); stroke-width:1.2; }
+.sun-sky-moon circle { fill:var(--line); stroke:var(--muted); stroke-width:0.7; }
+.sun-sky-moon path { fill:#f1d77f; }
+body.light .sun-sky-moon path { fill:#805900; }
+@media (max-width:650px) { .sun-sky-arc { max-width:240px; } }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3" xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10" IgnorableNamespaces="uap uap3 desktop rescap com">
+  <Identity Name="dWeather.Tile" Publisher="CN=dWeather" Version="1.0.0.0" ProcessorArchitecture="x64" />
+  <Properties><DisplayName>dWeather</DisplayName><PublisherDisplayName>dWeather</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.19041.0" /></Dependencies>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Applications><Application Id="App" Executable="dWeather.Tile.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="dWeather" Description="dWeather Live Tile" BackgroundColor="#285f91" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png"><uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square310x310Logo="Assets\Square310x310Logo.png" /></uap:VisualElements><Extensions><uap3:Extension Category="windows.appExecutionAlias" Executable="dWeather.Tile.exe" EntryPoint="Windows.FullTrustApplication"><uap3:AppExecutionAlias><desktop:ExecutionAlias Alias="dweather-tile.exe" /></uap3:AppExecutionAlias></uap3:Extension><com:Extension Category="windows.comServer"><com:ComServer><com:ExeServer Executable="dWeather.Tile.exe" DisplayName="dWeather tile background task" Arguments="--task-server"><com:Class Id="a6f5d48f-7ebc-4371-a3b8-a60dd3a5ca39" DisplayName="dWeather tile refresh" /></com:ExeServer></com:ComServer></com:Extension></Extensions></Application></Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+</Package>
+
+

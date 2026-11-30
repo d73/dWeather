@@ -1,0 +1,14 @@
+/* Keep ordinary page text at least as large as the hero's high/low label. */
+small { font-size: max(14px, calc(0.833333em + 2px)); }
+.day, .tile-days, .warning-tray-heading, .alert-restore, .notice-restore, .instant-tip, .settings-status,
+.settings-tabs button, .settings-dialog .segment-row legend, .segments span,
+.settings-dialog .field, .number-unit > span, .settings-row .row-label,
+.settings-dialog .key-control, .settings-dialog .switch-row,
+.sun-sky-badge, .sun-sky-countdown, .sun-sky-times, .sun-sky-metric {
+  font-size: 14px;
+}
+.sun-sky-heading { flex-wrap: wrap; }
+/* SVG labels scale with the viewBox; this width keeps their 10-unit text >=14 px. */
+.bottom > .panel { min-width: 0; }
+.chart { overflow-x: auto; }
+.chart svg { min-width: 560px; }
