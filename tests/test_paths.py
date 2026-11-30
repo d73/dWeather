@@ -8,6 +8,25 @@ from dweather import paths
 
 
 class DataPathTests(unittest.TestCase):
+    def test_configured_port_defaults_and_validates_range(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(paths.configured_port(), 8766)
+        for port in ("1", "65535"):
+            with self.subTest(port=port), patch.dict(os.environ, {"DWEATHER_PORT": port}):
+                self.assertEqual(paths.configured_port(), int(port))
+        for port in ("0", "65536"):
+            with (
+                self.subTest(port=port),
+                patch.dict(os.environ, {"DWEATHER_PORT": port}),
+                self.assertRaisesRegex(ValueError, "DWEATHER_PORT must be between 1 and 65535"),
+            ):
+                paths.configured_port()
+        with (
+            patch.dict(os.environ, {"DWEATHER_PORT": "invalid"}),
+            self.assertRaisesRegex(ValueError, "invalid literal for int"),
+        ):
+            paths.configured_port()
+
     def test_legacy_copy_is_once_only_and_preserves_originals(self):
         with TemporaryDirectory() as directory:
             project = Path(directory)

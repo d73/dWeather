@@ -2,8 +2,9 @@
 
 import os
 import shutil
-import tempfile
 from pathlib import Path
+
+from dweather.fsutil import atomic_write
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -11,6 +12,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 def data_root() -> Path:
     override = os.environ.get("DWEATHER_DATA_DIR")
     return Path(override).expanduser().resolve() if override else PROJECT_ROOT / "data"
+
+
+def configured_port() -> int:
+    port = int(os.environ.get("DWEATHER_PORT", "8766"))
+    if not 1 <= port <= 65535:
+        raise ValueError("DWEATHER_PORT must be between 1 and 65535")
+    return port
 
 
 def prepare_data(root: Path) -> None:
@@ -36,12 +44,4 @@ def prepare_data(root: Path) -> None:
             target = target_cache / source.name
             if source.is_file() and not target.exists():
                 shutil.copy2(source, target)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root, delete=False) as file:
-            temporary = file.name
-            file.write("1\n")
-        os.replace(temporary, marker)
-    finally:
-        if temporary and os.path.exists(temporary):
-            os.unlink(temporary)
+    atomic_write(marker, "1\n")

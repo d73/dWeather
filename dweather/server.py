@@ -11,7 +11,6 @@ import logging
 import os
 import secrets
 import sys
-import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -33,10 +32,11 @@ from dweather.city_labels import medium_name, saved_names
 from dweather.config import FutureConfigVersion, config_is_invalid, load_config, save_config
 from dweather.dismissals import read_dismissals, update_dismissals
 from dweather.errors import error_message, error_response
+from dweather.fsutil import atomic_write
 from dweather.geo import city_from_candidate, guess_city, host_country, resolve_city, search_cities
 from dweather.models import City
 from dweather.network import lan_addresses, trusted_address
-from dweather.paths import PROJECT_ROOT, data_root, prepare_data
+from dweather.paths import PROJECT_ROOT, configured_port, data_root, prepare_data
 from dweather.startup import set_startup
 from dweather.tile_lifecycle import launch_tile_action
 from dweather.tile_message import build_message
@@ -184,15 +184,7 @@ async def lifespan(_app):
     if running_server is not None:
         control_token = secrets.token_urlsafe(32)
         control_path = ROOT / f".dweather-control-{running_server.config.port}.json"
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=ROOT, delete=False) as file:
-                temporary = file.name
-                json.dump({"token": control_token}, file)
-            os.replace(temporary, control_path)
-        finally:
-            if temporary and os.path.exists(temporary):
-                os.unlink(temporary)
+        atomic_write(control_path, json.dumps({"token": control_token}))
     background_worker = Worker(ROOT, cache, on_cycle=publish_primary_tile)
     background_worker.start()
     activity.last_activity = time.monotonic()
@@ -785,8 +777,7 @@ def publish_primary_tile():
             return
         key = (current.home_city, current.units, entry.updated_at, current.tile_backdrop,
                current.tile_alerts, current.show_warnings, tuple(current.ignore_warning_words))
-        port = (running_server.config.port if running_server is not None
-                else int(os.environ.get("DWEATHER_PORT", "8766")))
+        port = running_server.config.port if running_server is not None else configured_port()
         with primary_tile_lock:
             now = time.monotonic()
             if primary_tile_inflight or (key == primary_tile_key and now - primary_tile_last < 60):
@@ -959,9 +950,7 @@ def run_backend(uvicorn, source, handler):
             sys.stdout = log_file
         if sys.stderr is None or os.environ.get("DWEATHER_BACKGROUND") == "1":
             sys.stderr = log_file
-    running_server = uvicorn.Server(
-        uvicorn.Config(app, host="0.0.0.0", port=int(os.environ.get("DWEATHER_PORT", "8766")))
-    )
+    running_server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=configured_port()))
     uvicorn_log = logging.getLogger("uvicorn.error")
     uvicorn_log.addHandler(handler)
     try:
