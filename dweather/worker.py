@@ -9,6 +9,7 @@ from pathlib import Path
 from dweather.cache import Cache
 from dweather.config import load_config
 from dweather.notifications import notify_new
+from dweather.paths import config_root
 from dweather.visual_crossing import cached_timeline, filter_alerts, normalize
 
 log = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ def failure_delay(consecutive_failures: int) -> int:
 
 
 def refresh_once(root: Path, cache: Cache) -> str | None:
-    config = load_config(root / "config.json")
+    config = load_config(config_root(root) / "config.json")
     if not (config.background_refresh or config.warning_notifications):
         return None
     city = next((c for c in config.cities if c.id == config.home_city), None)

@@ -37,7 +37,15 @@ from dweather.fsutil import atomic_write, file_stamp
 from dweather.geo import city_from_candidate, guess_city, host_country, resolve_city, search_cities
 from dweather.models import City, WeatherData
 from dweather.network import lan_addresses, trusted_address
-from dweather.paths import PROJECT_ROOT, configured_port, data_root, prepare_data
+from dweather.paths import (
+    PROJECT_ROOT,
+    config_root,
+    configured_port,
+    data_root,
+    logs_root,
+    prepare_data,
+    settings_migration_pending,
+)
 from dweather.retention import DAY_SECONDS
 from dweather.rolling_log import RollingLog
 from dweather.startup import set_startup
@@ -49,7 +57,7 @@ from dweather.weather_art import city_is_day, plan_layers
 from dweather.worker import Worker
 
 ROOT = data_root()
-CONFIG_PATH = ROOT / "config.json"
+CONFIG_PATH = config_root(ROOT) / "config.json"
 WEB = Path(__file__).parent / "web"
 
 
@@ -193,6 +201,8 @@ def remove_control_file(path: Path, token: str) -> None:
 def expire_cache() -> None:
     with config_lock:
         try:
+            if settings_migration_pending(ROOT, CONFIG_PATH):
+                return
             current = load_config(CONFIG_PATH)
             cache.expire([city.id for city in current.cities])
         except (OSError, ValueError):
@@ -213,8 +223,9 @@ async def maintain_storage():
 @asynccontextmanager
 async def lifespan(_app):
     global background_worker, control_token, control_path
+    configure_usage(ROOT)
     prepare_data(ROOT)
-    load_api_key(ROOT / ".env")
+    load_api_key(config_root(ROOT) / ".env")
     with config_lock, contextlib.suppress(FutureConfigVersion):
         # Keep a newer file untouched; API reads report E_CONFIG_NEWER.
         load_config(CONFIG_PATH, repair=True)
@@ -380,7 +391,7 @@ def save_api_key(payload: dict):
         raise HTTPException(400, "Enter an API key using printable ASCII characters without spaces")
     try:
         with key_lock:
-            set_key(ROOT / ".env", "VISUAL_CROSSING_API_KEY", key, quote_mode="always")
+            set_key(config_root(ROOT) / ".env", "VISUAL_CROSSING_API_KEY", key, quote_mode="always")
             os.environ["VISUAL_CROSSING_API_KEY"] = key
             key_validation.clear()
             _file_key_set.cache_clear()
@@ -389,7 +400,7 @@ def save_api_key(payload: dict):
                 background_worker.wake()
     except (OSError, ValueError) as exc:
         raise HTTPException(500, "Could not save the API key") from exc
-    LOG.info("settings.changed field=api_key path=%s", ROOT / ".env")
+    LOG.info("settings.changed field=api_key path=%s", config_root(ROOT) / ".env")
     return {"ok": True}
 
 
@@ -521,7 +532,7 @@ def _backup_notice(config_mtime: float | None, backups: tuple[tuple[Path, float]
 def config_notice(snapshot: ConfigSnapshot) -> str | None:
     if snapshot.invalid:
         return error_message("E_CONFIG_CORRUPT", root=ROOT)
-    root = ROOT.resolve()
+    root = CONFIG_PATH.parent.resolve()
     with notice_lock:
         try:
             paths = _backup_paths(root, file_stamp(root.stat()))
@@ -541,7 +552,7 @@ def config_payload(current: Config, snapshot: ConfigSnapshot) -> dict:
     data["api_key_set"] = bool(os.environ.get("VISUAL_CROSSING_API_KEY"))
     data["api_key_status"] = key_status()
     with key_lock:
-        path = (ROOT / ".env").resolve()
+        path = (config_root(ROOT) / ".env").resolve()
         try:
             stamp = file_stamp(path.stat())
         except FileNotFoundError:
@@ -1019,7 +1030,7 @@ def run_backend(uvicorn, source, handler):
     with contextlib.ExitStack() as redirects:
         background = os.environ.get("DWEATHER_BACKGROUND") == "1"
         if sys.stdout is None or sys.stderr is None or background:
-            log_file = RollingLog(ROOT / "dweather.log")
+            log_file = RollingLog(logs_root(ROOT) / "dweather.log", archive_dir=logs_root(ROOT))
             log_file.maintain()
             if sys.stdout is None or background:
                 redirects.enter_context(contextlib.redirect_stdout(log_file))

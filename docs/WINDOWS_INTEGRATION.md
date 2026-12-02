@@ -24,7 +24,7 @@ recommendation, not a tested implementation.
   closing the browser does not stop that worker. Background scheduling, reboot, disabled
   startup, sleeping/offline, duplicate alerts and API rate limits must be tested. Neither
   service nor notification delivery should be presented as guaranteed while stopped.
-- Keep the API key in the existing user-managed `.env`, outside the immutable package;
+- Keep the API key in the user-managed `config/.env`, outside the immutable package;
   never expose it to the widget or log it. The companion needs an explicit, stable path
   to user configuration rather than assuming the MSIX install directory is writable.
 

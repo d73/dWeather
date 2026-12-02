@@ -6,6 +6,7 @@ import re
 from datetime import datetime
 from urllib.parse import quote, quote_plus
 
+from dweather.paths import logs_root, prepare_usage_log
 from dweather.rolling_log import RollingLog
 
 LOG = logging.getLogger("dweather.usage")
@@ -25,19 +26,22 @@ class UsageFormatter(logging.Formatter):
 
 
 def configure_usage(root):
-    path = root.resolve() / "usage.log"
+    root = root.resolve()
+    logs = logs_root(root)
     logger = logging.getLogger("dweather")
     for handler in logger.handlers:
         if isinstance(handler, logging.StreamHandler) and isinstance(handler.stream, RollingLog) and (
-            handler.stream.path == path
+            handler.stream.path in (logs / "usage.log", root / "usage.log")
         ):
             return handler
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handler = logging.StreamHandler(RollingLog(path))
+    path, previous_path = prepare_usage_log(root)
+    handler = logging.StreamHandler(RollingLog(path, archive_dir=logs))
     handler.setFormatter(UsageFormatter(
         "%(asctime)s %(levelname)s pid=%(process)d %(pathname)s:%(lineno)d %(message)s"
     ))
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
+    if previous_path is not None:
+        LOG.info("storage.migrated source=%s destination=%s", previous_path, path)
     return handler
 

@@ -63,7 +63,7 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 with urlopen(f"http://127.0.0.1:{port}/api/config", timeout=2) as response:
                     self.assertEqual(response.status, 200)
-                self.assertTrue(server_log.read_bytes().startswith(previous_log))
+                self.assertTrue((root / "logs" / "dweather.log").read_bytes().startswith(previous_log))
         finally:
             # This token-protected command never kills an unrelated listener.
             stopped = run("stop")
@@ -107,7 +107,7 @@ class StartupTests(unittest.TestCase):
                         if process.poll() is not None or time.monotonic() >= deadline:
                             self.fail("pythonw server did not start")
                         time.sleep(0.1)
-                self.assertTrue((Path(directory) / "dweather.log").exists())
+                self.assertTrue((Path(directory) / "logs" / "dweather.log").exists())
             finally:
                 # The test-owned child exits itself; the venv launcher then exits too.
                 try:

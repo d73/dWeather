@@ -1,6 +1,6 @@
 # dWeather — Windows 10 Live Tile Specification
 
-Builds on `WINDOWS_INTEGRATION.md`. Targets **Windows 10 Pro 22H2 (build 19045)** using a thin **MSIX companion app** (`dWeather.Tile`) backed by the existing local Python `dWeather` service (`127.0.0.1:8766`).
+Builds on [Windows integration](WINDOWS_INTEGRATION.md). Targets **Windows 10 Pro 22H2 (build 19045)** using a thin **MSIX companion app** (`dWeather.Tile`) backed by the existing local Python `dWeather` service (`127.0.0.1:8766`).
 
 > **Current direction:** Pin the primary dWeather tile through Windows Start; the dashboard preview and in-app pinning have been removed. A no-tray Windows background task is registered on a 15-minute interval; scheduled activation and delivery remain unverified. The primary-tile graphics and size support are being tested. The sections below record the earlier specification and do not yet describe all approved changes.
 
@@ -8,9 +8,9 @@ Builds on `WINDOWS_INTEGRATION.md`. Targets **Windows 10 Pro 22H2 (build 19045)*
 
 ## 1. Architecture & Data Flow
 
-- **Single source of truth:** The existing Python `dWeather` service continues to own Visual Crossing fetches, `.env` API key, disk cache, alert deduplication, and `config.json`. **No API keys or writable state live inside the MSIX package.**
+- **Single source of truth:** The existing Python `dWeather` service continues to own Visual Crossing fetches, `config/.env` API key, disk cache, alert deduplication, and `config/config.json`. **No API keys or writable state live inside the MSIX package.**
 - **Thin MSIX companion (`dWeather.Tile`):** Provides the Windows package identity required for Start Menu Live Tiles:
-  - **Tile click:** Checks if `127.0.0.1:8766` is responding; if not, launches `start.bat` hidden (single-instance), waits for readiness, and opens `http://127.0.0.1:8766` in the default browser.
+  - **Tile click:** Checks if `127.0.0.1:8766` is responding; if not, launches [start.bat](../start.bat) hidden (single-instance), waits for readiness, and opens `http://127.0.0.1:8766` in the default browser.
   - **Tile updates:** Fetches `GET http://127.0.0.1:8766/api/tile` (cache-only — never triggers Visual Crossing quota directly) and pushes Windows 10 Adaptive Tile XML via `TileUpdateManager.CreateTileUpdaterForApplication()`.
   - **Update triggers:**
     1. Existing `dWeather` background worker triggers a tile refresh after each scheduled cache update (~15–30 min).

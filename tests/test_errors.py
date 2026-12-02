@@ -18,7 +18,7 @@ class ErrorCatalogTests(unittest.TestCase):
         root = (Path(__file__).resolve().parent / "example-data").resolve()
         self.assertIn(str(root / "config.json"), error_message("E_CONFIG_NEWER", root=root))
         self.assertIn(str(root / "config.json"), error_message("E_CONFIG_CORRUPT", root=root))
-        self.assertIn(str(root / "dweather.log"), error_message("E_GENERAL", root=root))
+        self.assertIn(str(root / "logs" / "dweather.log"), error_message("E_GENERAL", root=root))
         self.assertIn(str(root), json.loads(error_response("E_STORAGE", root=root).body)["action"])
         project = Path(__file__).resolve().parents[1]
         for path in (project / "dweather").rglob("*"):
