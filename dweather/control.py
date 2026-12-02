@@ -12,7 +12,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from dweather.network import lan_addresses
-from dweather.paths import PROJECT_ROOT, configured_port, data_root
+from dweather.paths import PROJECT_ROOT, configured_port, data_root, logs_root
 from dweather.usage import LOG, configure_usage
 
 ROOT = data_root()
@@ -85,7 +85,7 @@ def start(port: int) -> None:
             print_addresses(port)
             return
         time.sleep(0.2)
-    raise RuntimeError(f"dWeather did not start; check {ROOT / 'usage.log'} and the selected port.")
+    raise RuntimeError(f"dWeather did not start; check {logs_root(ROOT) / 'usage.log'} and the selected port.")
 
 
 def print_addresses(port: int) -> None:

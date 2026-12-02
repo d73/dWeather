@@ -10,8 +10,13 @@ alert-state.json.bad*
 alert-state.json.premigration*
 config.json.premigration*
 dweather.log
+dweather.log.lock
+usage.log
+usage.log.lock
+.root-layout-migrated
 .dweather-control-*.json
 .env
+!/config/.env.example
 dismissals.json
 data/
 /windows_shell/companion/bin/

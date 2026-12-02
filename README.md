@@ -12,8 +12,8 @@ The companion package must be signed with a certificate trusted on the target PC
 
 Install dependencies with `uv sync --group dev`, run `uv run python -m dweather.server`,
 and open http://127.0.0.1:8766. Enter the Visual Crossing key on the welcome screen or in
-Settings; it is saved to `data/.env` and takes effect immediately. Alternatively, copy
-`.env.example` to `data/.env` and set `VISUAL_CROSSING_API_KEY` there before starting. The
+Settings; it is saved to `config/.env` and takes effect immediately. Alternatively, copy
+`config/.env.example` to `config/.env` and set `VISUAL_CROSSING_API_KEY` there before starting. The
 server listens on IPv4 and accepts loopback and private LAN clients without a login. The launcher
 prints discovered LAN URLs. Anyone on a reachable trusted LAN can view data and change settings,
 cities, and the stored API key. Firewall rules may need to allow the selected port on private
@@ -27,7 +27,7 @@ the default 8766; use the same value for each control command. If the port is oc
 another service, startup fails rather than stopping it. An instance launched through
 external `uvicorn` instead of `dweather.server` is not managed by these scripts.
 
-The `data/.env` file is ignored by Git, but the key is stored there as plain text and can be read
+The `config/.env` file is ignored by Git, but the key is stored there as plain text and can be read
 by anyone with access to the file. A non-empty file key takes precedence over the process environment;
 restart the server after changing the file. The key is not stored in the JSON
 configuration or cache. Weather data displayed in the UI credits
@@ -53,11 +53,13 @@ address, but not the Visual Crossing key. Its first listed place is used as a di
 name and may not be the only community served by the ZIP. If the lookup fails, the
 provider's original address is retained; weather coordinates still come from Visual Crossing.
 The sidebar shows saved cached readings without requesting other cities' forecasts.
-Settings, cache, dismissed notices, notification state, logs and control files live in
-`data/` (or `DWEATHER_DATA_DIR` when set). On first startup, existing root-level data is
-copied into `data/` without deleting or overwriting the original files. Existing browser
-dismissals are imported into server-side state the first time that browser opens the updated
-app. Dismissals can be restored from the controls beside the city name.
+Settings and the API key live in `config/`. Cache, dismissed notices, notification
+state, control files, and logs live in `data/`. An explicit `DWEATHER_DATA_DIR`
+keeps settings and the API key directly in the selected directory, with logs below `logs/`.
+On the first startup after upgrading, dWeather moves eligible files to unused destinations.
+It prefers the current `data/` copy over an older root copy and leaves conflicting files
+in place. Existing browser dismissals are imported into server-side state the first time
+that browser opens the updated app. Dismissals can be restored from the controls beside the city name.
 
 Background refresh and warning notifications run only while the local service is running.
 The managed service defaults to exiting after 60 minutes without an ordinary HTTP request when both
@@ -69,7 +71,7 @@ zero disables it. Existing settings retain their timeout until changed. If setti
 
 ### Usage log
 
-`data/usage.log` records backend starts, stops and restarts, dashboard connections, settings
+`data/logs/usage.log` records backend starts, stops and restarts, dashboard connections, settings
 changes, panel resizing and errors. Entries include local timestamps with the UTC offset,
 process IDs and full source paths. The launcher and server rotate `usage.log` and the server's
 `dweather.log` at 10 MiB or seven days. Compressed copies in `data/logs/` expire after 30 days.
@@ -96,7 +98,7 @@ refresh failures, saved weather is shown and dWeather retries. `E_BACKGROUND_STA
 `E_CONNECTION` means start or restart the service; `E_RESPONSE` means reload;
 `E_LOCATION` means search manually; `E_REQUEST` means retry; `E_LAUNCH` means check the
 launcher settings; and `E_GENERAL` means reload and check the log path shown in the message. The
-`data/dweather.log` records codes and HTTP status, without API keys. If startup fails,
+`data/logs/dweather.log` records codes and HTTP status, without API keys. If startup fails,
 check that log and run `restart.bat`.
 
 ## Tests
@@ -116,4 +118,8 @@ under test; Windows 11 Widget support remains planned. Pinning is through Window
 Run the unit tests with `python -m unittest discover -s tests -v`, and lint with
 `ruff check dweather tests`.
 
-On first upgrade, the existing `dweather.log` is copied into `data/dweather.log` when present; the original log remains in the app folder.
+## Project documentation
+
+- [Application spec](docs/SPEC.md)
+- [Windows integration](docs/WINDOWS_INTEGRATION.md)
+- [Windows Live Tile spec](docs/LIVE_TILE_SPEC.md)

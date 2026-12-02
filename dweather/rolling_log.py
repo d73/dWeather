@@ -14,10 +14,10 @@ from dweather.retention import DAY_SECONDS, LOG_ARCHIVE_SECONDS, LOG_MAX_BYTES, 
 class RollingLog(io.TextIOBase):
     encoding = "utf-8"
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, archive_dir: Path | None = None):
         super().__init__()
         self.path = path
-        self.archive_dir = path.parent / "logs"
+        self.archive_dir = archive_dir if archive_dir is not None else path.parent / "logs"
         self.next_archive_check = 0.0
 
     def writable(self) -> bool:

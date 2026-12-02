@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi.responses import JSONResponse
 
-from dweather.paths import data_root
+from dweather.paths import config_root, data_root, logs_root
 
 LOG = logging.getLogger("dweather")
 
@@ -89,4 +89,4 @@ def error_message(code: str, *, root: Path | None = None) -> str:
 
 def _format_action(action: str, root: Path | None) -> str:
     root = (root or data_root()).resolve()
-    return action.format(data=root, config=root / "config.json", log=root / "dweather.log")
+    return action.format(data=root, config=config_root(root) / "config.json", log=logs_root(root) / "dweather.log")
