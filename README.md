@@ -57,8 +57,9 @@ Settings and the API key live in `config/`. Cache, dismissed notices, notificati
 state, control files, and logs live in `data/`. An explicit `DWEATHER_DATA_DIR`
 keeps settings and the API key directly in the selected directory, with logs below `logs/`.
 On the first startup after upgrading, dWeather moves eligible files to unused destinations.
-It prefers the current `data/` copy over an older root copy and leaves conflicting files
-in place. Existing browser dismissals are imported into server-side state the first time
+It prefers the current `data/` copy. Matching root copies are removed and older versions
+with different contents move to the ignored `data/legacy-root/`. Files blocked by another
+process are retried on startup. Existing browser dismissals are imported into server-side state the first time
 that browser opens the updated app. Dismissals can be restored from the controls beside the city name.
 
 Background refresh and warning notifications run only while the local service is running.

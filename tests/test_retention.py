@@ -8,7 +8,7 @@ from zipfile import ZipFile
 import pytest
 from fastapi.testclient import TestClient
 
-from dweather import server
+from dweather import paths, server
 from dweather.cache import Cache
 from dweather.config import Config, save_config
 from dweather.dismissals import update_dismissals
@@ -184,3 +184,23 @@ def test_forecast_that_finishes_after_removal_cannot_recreate_cache(tmp_path, mo
     entry = cached_timeline(city, "imperial", cache, api_key="synthetic", fetch=fetch)
     assert entry.data == {"latitude": 1, "longitude": 2}
     assert cache.get(f"timeline:imperial:{city.id}") is None
+
+
+def test_expiry_waits_when_settings_migration_is_pending(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    settings = tmp_path / "config" / "config.json"
+    cache = Cache(root / "cache")
+    key = "timeline:imperial:saved-city"
+    cache.put(key, {})
+    cached_path = cache._path(key)
+    old = time.time() - 2 * WEEK_SECONDS
+    os.utime(cached_path, (old, old))
+    (root / "config.json").write_text("{}")
+    monkeypatch.delenv("DWEATHER_DATA_DIR", raising=False)
+    monkeypatch.setattr(paths, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(server, "ROOT", root)
+    monkeypatch.setattr(server, "CONFIG_PATH", settings)
+    monkeypatch.setattr(server, "cache", cache)
+
+    server.expire_cache()
+    assert cached_path.is_file()

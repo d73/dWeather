@@ -13,6 +13,13 @@
   Startup owns and writes the ignored layout migration marker .root-layout-migrated in
   the selected data directory. It has no expiry. The operator removes it only when
   intentionally rebuilding the local data directory.
+  Startup keeps differing root copies in the ignored data/legacy-root/ directory.
+  It adds a new archive only when relocating a legacy file. Archives do not expire.
+  The operator can remove them after verifying the migrated data.
+  If startup has already created a new server log, a differing prior data-directory log
+  is kept under logs/legacy/ with the same ownership and lifetime as the root archives.
+  On non-Windows systems, startup also creates an ignored .legacy-cache-move marker
+  in a new cache directory while moving files, then removes it when those moves finish.
 - The default idle timeout remains five minutes at Derek's request; it is configurable,
   and either enabled background feature prevents idle shutdown.
 - The existing approved weather artwork, system fonts, and weather glyphs are retained

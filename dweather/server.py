@@ -37,7 +37,15 @@ from dweather.fsutil import atomic_write, file_stamp
 from dweather.geo import city_from_candidate, guess_city, host_country, resolve_city, search_cities
 from dweather.models import City, WeatherData
 from dweather.network import lan_addresses, trusted_address
-from dweather.paths import PROJECT_ROOT, config_root, configured_port, data_root, logs_root, prepare_data
+from dweather.paths import (
+    PROJECT_ROOT,
+    config_root,
+    configured_port,
+    data_root,
+    logs_root,
+    prepare_data,
+    settings_migration_pending,
+)
 from dweather.retention import DAY_SECONDS
 from dweather.rolling_log import RollingLog
 from dweather.startup import set_startup
@@ -193,6 +201,8 @@ def remove_control_file(path: Path, token: str) -> None:
 def expire_cache() -> None:
     with config_lock:
         try:
+            if settings_migration_pending(ROOT, CONFIG_PATH):
+                return
             current = load_config(CONFIG_PATH)
             cache.expire([city.id for city in current.cities])
         except (OSError, ValueError):
