@@ -43,6 +43,10 @@
     "daily-10": { "interval": "daily", "count": 10 }
   },
   "display": {
+    // True fits the dashboard to the visible browser window when its content
+    // can stay readable. Smaller viewports fall back to normal scrolling.
+    // False or omission always uses normal scrolling.
+    "fit_window": false,
     "columns": [
       {
         "id": "city-selector",

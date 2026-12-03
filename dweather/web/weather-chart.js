@@ -1,4 +1,16 @@
 /* Render the weather chart and its accessible readouts. */
+const weatherCharts = new WeakMap();
+
+function resizeWeatherChart(target, fitted) {
+  const chart = weatherCharts.get(target);
+  if (!chart || !target.firstElementChild) return;
+  const width = fitted ? target.clientWidth : 400;
+  const height = fitted ? target.clientHeight : 230;
+  if (!width || !height || (chart.width === width && chart.height === height && chart.fitted === fitted)) return;
+  Object.assign(chart, { width, height, fitted });
+  drawWeatherChart(target, chart);
+}
+
 function renderChart(readings, units, fields = ["date", "high", "low", "precipitation_probability"],
     { target = $("chart"), interval = "daily" } = {}) {
   const has = field => fields.includes(field);
@@ -10,16 +22,33 @@ function renderChart(readings, units, fields = ["date", "high", "low", "precipit
     legend.hidden = hourly || !series.length;
     for (const item of legend.querySelectorAll("[data-chart-series]")) item.hidden = !has(item.dataset.chartSeries);
   }
-  target.replaceChildren();
-  if (!readings.length) return;
+  if (!readings.length) {
+    weatherCharts.delete(target);
+    target.replaceChildren();
+    return;
+  }
+  const fitted = target.closest(".window-fit") !== null && target.firstElementChild !== null;
+  const chart = { readings, units, fields, hourly, series, fitted,
+    width: fitted ? target.clientWidth : 400, height: fitted ? target.clientHeight : 230 };
+  weatherCharts.set(target, chart);
+  drawWeatherChart(target, chart);
+}
+
+function drawWeatherChart(target, { readings, units, fields, hourly, series, width, height, fitted }) {
+  const has = field => fields.includes(field);
+  const previousHit = document.activeElement?.closest(".chart-hit");
+  const focused = previousHit && target.contains(previousHit) ? Number(previousHit.dataset.point) : null;
+  const remembered = Number(target.querySelector('.chart-hit[tabindex="0"]')?.dataset.point ?? 0);
+  const current = Math.min(focused ?? remembered, readings.length - 1);
   const ns = "http://www.w3.org/2000/svg",
     svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 400 230");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.setAttribute("role", "group");
   svg.setAttribute(
     "aria-label",
     `${readings.length}-${hourly ? "hour" : "day"} forecast chart`,
   );
+  if (fitted) svg.setAttribute("aria-description", "Use the left and right arrow keys, Home, and End to explore forecasts.");
   const vals = readings.flatMap(d => series.map(([key]) => d[key])).filter(Number.isFinite),
     low = vals.length ? Math.min(...vals) : 0,
     high = vals.length ? Math.max(...vals) : 1;
@@ -33,19 +62,29 @@ function renderChart(readings, units, fields = ["date", "high", "low", "precipit
     step = [2, 5, 10, 20].map((n) => n * magnitude).find((n) => n > step);
     min = Math.floor(low / step) * step;
   }
-  const span = 3 * step,
-    spacing = 332 / Math.max(1, readings.length - 1),
-    x = (i) => 48 + i * spacing,
-    y = (value) => 135 - ((value - min) * 115) / span;
+  const span = 3 * step;
+  const left = fitted ? 56 : 48;
+  const tickX = fitted ? 42 : 38;
+  const axisLeft = fitted ? 48 : 44;
+  const right = width - (fitted ? 36 : 20);
+  const axisRight = right + 8;
+  const baselineY = height - 30;
+  const rainHeight = fitted ? Math.min(30, height * 0.16) : 30;
+  const plotTop = fitted ? 27 : 20;
+  const plotBottom = fitted ? baselineY - rainHeight - 10 : 135;
+  const spacing = (right - left) / Math.max(1, readings.length - 1);
+  const x = i => left + i * spacing;
+  const y = value => plotBottom - ((value - min) * (plotBottom - plotTop)) / span;
   const hitRadius = Math.min(18, spacing / 2);
-  const rainWidth = Math.min(10, spacing * 0.75);
-  const labelStep = hourly ? Math.ceil(readings.length / 10) : 1;
+  const rainWidth = Math.min(10, spacing * 0.8);
+  const timeLabels = [];
+  const axisFontSize = fitted ? "14" : "10";
   const unit = document.createElementNS(ns, "text");
-  unit.setAttribute("x", "38");
-  unit.setAttribute("y", "11");
+  unit.setAttribute("x", tickX);
+  unit.setAttribute("y", fitted ? "13" : "11");
   unit.setAttribute("text-anchor", "end");
   unit.setAttribute("fill", "currentColor");
-  unit.setAttribute("font-size", "10");
+  unit.setAttribute("font-size", axisFontSize);
   unit.setAttribute("class", "chart-temperature-unit");
   unit.textContent = units === "metric" ? "°C" : "°F";
   if (series.length) svg.append(unit);
@@ -53,36 +92,36 @@ function renderChart(readings, units, fields = ["date", "high", "low", "precipit
     const value = min + i * step,
       grid = document.createElementNS(ns, "line"),
       label = document.createElementNS(ns, "text");
-    grid.setAttribute("x1", "44");
-    grid.setAttribute("x2", "388");
+    grid.setAttribute("x1", axisLeft);
+    grid.setAttribute("x2", axisRight);
     grid.setAttribute("y1", String(y(value)));
     grid.setAttribute("y2", String(y(value)));
     grid.setAttribute("stroke", "currentColor");
     grid.setAttribute("stroke-opacity", "0.18");
     grid.setAttribute("stroke-dasharray", "3 3");
     svg.append(grid);
-    label.setAttribute("x", "38");
+    label.setAttribute("x", tickX);
     label.setAttribute("y", String(y(value) + (i === 3 ? 6 : 4)));
     label.setAttribute("text-anchor", "end");
     label.setAttribute("fill", "currentColor");
-    label.setAttribute("font-size", "10");
+    label.setAttribute("font-size", axisFontSize);
     label.setAttribute("class", "chart-temperature-tick");
     label.textContent = `${Number(value.toFixed(2))}°`;
     svg.append(label);
   }
   const baseline = document.createElementNS(ns, "line");
-  baseline.setAttribute("x1", "44");
-  baseline.setAttribute("x2", "388");
-  baseline.setAttribute("y1", "200");
-  baseline.setAttribute("y2", "200");
+  baseline.setAttribute("x1", axisLeft);
+  baseline.setAttribute("x2", axisRight);
+  baseline.setAttribute("y1", baselineY);
+  baseline.setAttribute("y2", baselineY);
   baseline.setAttribute("stroke", "currentColor");
   baseline.setAttribute("stroke-opacity", "0.25");
   if (has("precipitation_probability")) svg.append(baseline);
   const rain = document.createElementNS(ns, "g"),
     drop = document.createElementNS(ns, "path");
   rain.setAttribute("role", "img");
-  rain.setAttribute("transform", "translate(0 5.5)");
-  rain.setAttribute("tabindex", "0");
+  rain.setAttribute("transform", `translate(0 ${baselineY - 194.5})`);
+  if (!fitted) rain.setAttribute("tabindex", "0");
   rain.setAttribute("aria-label", "Precipitation probability (%)");
   rain.dataset.tooltip = "Precipitation probability (%)";
   drop.setAttribute("d", "M 18 171 C 16 175 12 179 12 182 A 6 6 0 0 0 24 182 C 24 179 20 175 18 171 Z");
@@ -113,23 +152,21 @@ function renderChart(readings, units, fields = ["date", "high", "low", "precipit
       const point = document.createElementNS(ns, "circle");
       point.setAttribute("cx", x(i));
       point.setAttribute("cy", y(reading[key]));
-      point.setAttribute("r", "3");
+      point.setAttribute("r", fitted ? Math.min(3, spacing / 3) : 3);
       point.setAttribute("fill", color);
       svg.append(point);
     });
   }
   readings.forEach((d, i) => {
     const bar = document.createElementNS(ns, "rect"),
-      height = Math.min(
-        30,
-        Math.max(0, (d.precipitation_probability || 0) * 0.3),
-      );
+      barHeight = Math.min(rainHeight, Math.max(0, (d.precipitation_probability || 0) * rainHeight / 100));
     bar.setAttribute("x", x(i) - rainWidth / 2);
-    bar.setAttribute("y", 200 - height);
+    bar.setAttribute("y", baselineY - barHeight);
     bar.setAttribute("width", rainWidth);
     bar.setAttribute("class", "chart-precipitation-bar");
-    bar.setAttribute("rx", "2");
-    bar.setAttribute("height", height);
+    // Keep the shoulders visible on narrow bars and on low, nonzero readings.
+    bar.setAttribute("rx", Math.min(2, rainWidth / 6, barHeight / 6));
+    bar.setAttribute("height", barHeight);
     const probability = Number.isFinite(d.precipitation_probability) ? d.precipitation_probability : 0;
     const color = probability >= 75 ? "#1d4ed8" : probability >= 50 ? "#3b82f6" : probability >= 20 ? "#60a5fa" : "#93c5fd";
     bar.setAttribute("fill", color);
@@ -139,36 +176,63 @@ function renderChart(readings, units, fields = ["date", "high", "low", "precipit
       new Date(`${d.date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
     const label = document.createElementNS(ns, "text");
     label.setAttribute("x", x(i));
-    label.setAttribute("y", "221");
+    label.setAttribute("y", height - 9);
     label.setAttribute("text-anchor", "middle");
     label.setAttribute("fill", "currentColor");
-    label.setAttribute("font-size", "10");
+    label.setAttribute("font-size", axisFontSize);
     label.textContent = [has(dateField) ? date : "", has("icon") ? icon(d.icon) : ""].filter(Boolean).join(" ");
-    if (label.textContent && i % labelStep === 0) svg.append(label);
+    if (label.textContent) {
+      label.classList.add("chart-time-label");
+      svg.append(label);
+      timeLabels.push({ label, index: i });
+    }
     const hit = document.createElementNS(ns, "rect"),
       tipText = [has(dateField) ? date : `${hourly ? "Hour" : "Day"} ${i + 1}`,
         ...(has("icon") && d.icon ? [d.icon.replaceAll("-", " ")] : []),
         ...series.map(([key]) => `${key} ${display(d[key], "°")}`),
         ...(has("precipitation_probability") ? [`precipitation ${display(d.precipitation_probability, "%")}`] : []),
       ].join(", ");
-    const hitLeft = Math.max(44, x(i) - hitRadius);
+    const hitLeft = Math.max(axisLeft, x(i) - hitRadius);
     hit.setAttribute("x", hitLeft);
     hit.setAttribute("y", "0");
     hit.setAttribute("width", x(i) + hitRadius - hitLeft);
-    hit.setAttribute("height", "210");
+    hit.setAttribute("height", height - 20);
     hit.setAttribute("fill", "transparent");
-    hit.setAttribute("tabindex", "0");
+    hit.setAttribute("tabindex", !fitted || i === current ? "0" : "-1");
+    hit.dataset.point = i;
+    if (fitted) hit.setAttribute("role", "img");
     hit.setAttribute("class", "chart-hit");
     hit.setAttribute("aria-label", tipText);
     hit.dataset.tooltip = tipText;
-    hit.addEventListener("keydown", (event) => {
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      event.preventDefault();
-      const items = [...svg.querySelectorAll(".chart-hit")];
-      const next = items.indexOf(hit) + (event.key === "ArrowRight" ? 1 : -1);
-      items[Math.max(0, Math.min(items.length - 1, next))]?.focus();
+    if (fitted) hit.addEventListener("focus", () => {
+      svg.querySelector('.chart-hit[tabindex="0"]')?.setAttribute("tabindex", "-1");
+      hit.setAttribute("tabindex", "0");
     });
     svg.append(hit);
   });
-  target.append(svg);
+  const hits = svg.querySelectorAll(".chart-hit");
+  svg.addEventListener("keydown", event => {
+    const index = Number(event.target.dataset.point);
+    if (!Number.isInteger(index)) return;
+    let next;
+    switch (event.key) {
+      case "ArrowLeft": next = Math.max(0, index - 1); break;
+      case "ArrowRight": next = Math.min(hits.length - 1, index + 1); break;
+      case "Home": if (fitted) next = 0; break;
+      case "End": if (fitted) next = hits.length - 1; break;
+    }
+    if (next == null) return;
+    event.preventDefault();
+    hits[next].focus();
+  });
+  target.replaceChildren(svg);
+  // Measure the rendered strings so clock format and emoji width both count.
+  const labelWidths = timeLabels.map(({ label }) => label.getComputedTextLength());
+  const widest = labelWidths.reduce((max, length) => Math.max(max, length), 0);
+  const labelStep = Math.max(1, Math.ceil((widest + 6) / spacing));
+  timeLabels.forEach(({ label, index }, position) => {
+    const halfWidth = labelWidths[position] / 2;
+    if (index % labelStep || x(index) - halfWidth < 4 || x(index) + halfWidth > width - 4) label.remove();
+  });
+  if (focused != null) hits[current].focus({ preventScroll: fitted });
 }

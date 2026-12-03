@@ -9,6 +9,7 @@ window.dweatherLayouts = (() => {
   const shell = document.querySelector(".layout");
   const sidebar = document.querySelector("#city-sidebar");
   const bottom = dashboard.querySelector(".bottom");
+  const footer = shell.querySelector("footer");
   const empty = document.querySelector("#empty");
   const panels = new Map([...dashboard.querySelectorAll("[data-layout-panel]")].map(marker => {
     const node = marker.closest(".panel");
@@ -36,15 +37,22 @@ window.dweatherLayouts = (() => {
     ["temperature-precipitation", { interval: "daily", count: 10, presentation: "chart",
       fields: ["date", "high", "low", "precipitation_probability"] }],
   ].map(([id, settings]) => ({ ...settings, target: panels.get(id).content }));
-  let profiles = [], active = null, forecastViews = defaults, columnGroups = [], redraw;
+  let profiles = [], active = null, forecastViews = defaults, columnGroups = [], fitRoots = [], redraw;
 
-  function createForecastPanel(id) {
+  function createForecastPanel({ id, presentation }) {
     const node = document.createElement("section");
     node.className = "panel";
     node.dataset.layoutPanel = id;
     const title = document.createElement("h3");
     title.textContent = id;
     const content = document.createElement("div");
+    if (presentation === "chart") {
+      const heading = panels.get("temperature-precipitation").node.querySelector(".chart-heading").cloneNode(true);
+      const text = heading.querySelector("[data-layout-title]");
+      text.textContent = id;
+      node.append(heading, content);
+      return { node, title: text, content };
+    }
     node.append(title, content);
     return { node, title, content };
   }
@@ -118,6 +126,8 @@ window.dweatherLayouts = (() => {
       if (index !== cityIndex) rowsHost.children[dashboardIndex++].style.gridColumn = stacked ? "1" : String(index + 1);
     });
 
+    if (active?.display.fit_window) footer.style.gridColumn = rowsHost.lastElementChild.style.gridColumn;
+
     for (const { node, grid } of columnGroups) {
       const tracks = columnPlan(node);
       const breakpoint = breakpointFor(node);
@@ -129,11 +139,12 @@ window.dweatherLayouts = (() => {
         grid.children[index].style.gridColumn = span > 1 ? "span " + span : "";
       });
     }
+    window.dweatherFit.schedule();
   }
 
   function forecastView(node) {
     const known = panels.get(node.id);
-    const view = known ?? createForecastPanel(node.id);
+    const view = known ?? createForecastPanel(node);
     if (node.title) view.title.textContent = node.title;
     if (!view.content) return view.node;
     const { interval, count } = active.datasets[node.dataset];
@@ -143,7 +154,7 @@ window.dweatherLayouts = (() => {
 
   function renderNode(node) {
     const children = node.columns ?? node.rows;
-    if (!children) return forecastView(node);
+    if (!children) return { node, element: forecastView(node) };
 
     const group = document.createElement(node.title ? "section" : "div");
     group.className = node.title ? "panel layout-profile-group" : "layout-profile-group";
@@ -156,20 +167,23 @@ window.dweatherLayouts = (() => {
     }
     const grid = document.createElement("div");
     grid.className = node.columns ? "layout-profile-row" : "layout-profile-stack";
-    grid.append(...children.map(renderNode));
+    const branches = children.map(renderNode);
+    grid.append(...branches.map(branch => branch.element));
     if (node.columns) columnGroups.push({ node, grid });
-    else grid.style.gridTemplateRows = children.map(child => gridTrack(size(child, "auto"))).join(" ");
+    else if (!active.display.fit_window) grid.style.gridTemplateRows = children.map(child => gridTrack(size(child, "auto"))).join(" ");
     group.append(grid);
-    return group;
+    return { node, element: group, grid, branches };
   }
 
   function arrange(profile) {
     active = profile;
-    const legacy = matchesBuiltIn(profile);
+    const fit = profile?.display.fit_window === true;
+    const legacy = !fit && matchesBuiltIn(profile);
     dashboard.classList.toggle("profile-layout", !legacy);
     shell.classList.toggle("profile-root-grid", !legacy);
     sidebar.style.gridColumn = "";
     empty.style.gridColumn = "";
+    footer.style.gridColumn = "";
     for (const panel of panels.values()) {
       panel.title.textContent = panel.text;
       panel.node.style.gridColumn = "";
@@ -177,6 +191,7 @@ window.dweatherLayouts = (() => {
     }
     rowsHost.replaceChildren();
     columnGroups = [];
+    fitRoots = [];
     bottom.hidden = !legacy;
     forecastViews = profile ? [] : defaults;
 
@@ -198,10 +213,13 @@ window.dweatherLayouts = (() => {
         if (node === city) continue;
         const cell = document.createElement("div");
         cell.className = "layout-profile-root-item";
-        cell.append(renderNode(node));
+        const branch = renderNode(node);
+        cell.append(branch.element);
+        fitRoots.push(branch);
         rowsHost.append(cell);
       }
     }
+    window.dweatherFit.configure(fit ? fitRoots : []);
     reflow();
   }
 
