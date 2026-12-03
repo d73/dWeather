@@ -8,9 +8,16 @@
 // at or below stack_above_main_at_or_below_px (650 px when omitted).
 //
 // A group contains "rows" or "columns". Each list is ordered and can contain groups or
-// leaves. A group may have an id and a visible title. Leaves need an id and may have
-// a title. Use "current-conditions" and "sun-sky" to show the dedicated weather views.
-// Other leaf IDs show a forecast. Every supplied id must be unique within the profile.
+// leaves. A group may have an id and a visible title. Leaves need an id and may have a title.
+//
+// Reserved id values:
+//   "city-selector": the City Selector; required as a root column leaf
+//   "current-conditions": the dedicated Current Conditions leaf
+//   "sun-sky": the dedicated Sun & Sky leaf
+// For forecast leaves and named groups, use any other nonempty string that is
+// unique within the profile. For example, "hourly-forecast", "daily-forecast",
+// and "temperature-precipitation" are forecast IDs; "outlook" is a group ID.
+// A forecast's id identifies the node. Its dataset and presentation select the view.
 //
 // Each node may set one positive default size. On a column this is its width. On a
 // row this is its height. Omit the size for an equal flexible column or a content-sized row.
