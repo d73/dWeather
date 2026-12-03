@@ -1715,7 +1715,9 @@ function showTip(target, pointer = null) {
   tip.style.left = `${Math.max(4, Math.min(innerWidth - t.width - 4, r.left + r.width / 2 - t.width / 2))}px`;
   const chart = target.classList.contains("chart-hit") ? target.ownerSVGElement : null;
   const chartRect = chart?.getBoundingClientRect();
-  const top = chartRect ? chartRect.top + chartRect.height * (152.5 / 230) - t.height / 2 : r.top - t.height - 8;
+  const fitted = chart?.closest(".window-fit");
+  const chartCenter = fitted ? 0.5 : 152.5 / 230;
+  const top = chartRect ? chartRect.top + chartRect.height * chartCenter - t.height / 2 : r.top - t.height - 8;
   tip.style.top = `${Math.max(4, Math.min(innerHeight - t.height - 4, top))}px`;
 }
 convertTips();

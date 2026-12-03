@@ -128,6 +128,7 @@ def validate_profile(profile):
         )
     display = profile["display"]
     require(isinstance(display, dict) and "rows" not in display, "the display root uses columns")
+    require(type(display.get("fit_window", False)) is bool, "display.fit_window must be a boolean")
     columns = display["columns"]
     require(isinstance(columns, list) and len(columns) >= 2, "display needs a city selector and dashboard columns")
     ids = set()
