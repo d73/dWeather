@@ -42,35 +42,25 @@ def validate_size(item):
         require(key != "default_size_percent" or value <= 100, f"{key} must be at most 100")
 
 
-def validate_panel(panel, datasets):
-    panel_id = named(panel, "id")
-    named(panel, "title")
-    if panel_id not in DEDICATED_PANELS:
-        dataset = datasets.get(named(panel, "dataset"))
-        require(dataset is not None, f"unknown dataset for {panel_id!r}")
-        interval = dataset["interval"]
-        require(panel.get("presentation") in PRESENTATIONS, f"invalid presentation for {panel_id!r}")
-        fields = panel.get("fields")
-        require(
-            isinstance(fields, list) and bool(fields)
-            and all(isinstance(field, str) and field in FIELDS[interval] for field in fields)
-            and len(fields) == len(set(fields)),
-            f"invalid fields for {panel_id!r}",
-        )
-    return panel_id
+def validate_forecast(node, datasets, panel_id):
+    dataset = datasets.get(named(node, "dataset"))
+    require(dataset is not None, f"unknown dataset for {panel_id!r}")
+    interval = dataset["interval"]
+    require(node.get("presentation") in PRESENTATIONS, f"invalid presentation for {panel_id!r}")
+    fields = node.get("fields")
+    require(
+        isinstance(fields, list) and bool(fields)
+        and all(isinstance(field, str) and field in FIELDS[interval] for field in fields)
+        and len(fields) == len(set(fields)),
+        f"invalid fields for {panel_id!r}",
+    )
 
 
-def validate_row(row, datasets):
-    validate_size(row)
-    columns = row["columns"]
-    require(isinstance(columns, list) and bool(columns), "row must have columns")
-    panels = []
-    for column in columns:
-        validate_size(column)
-        panels.append(validate_panel(column["panel"], datasets))
+def validate_breakpoints(node, columns):
     widths = set()
-    breakpoints = row.get("breakpoints", [])
+    breakpoints = node.get("breakpoints", [])
     require(isinstance(breakpoints, list), "breakpoints must be a list")
+    ids = {column.get("id") for column in columns}
     for breakpoint in breakpoints:
         width = breakpoint["max_width_px"]
         require(positive_int(width) and width not in widths, "invalid or duplicate breakpoint width")
@@ -82,11 +72,49 @@ def validate_row(row, datasets):
         spans = breakpoint.get("panel_spans", {})
         require(
             isinstance(spans, dict) and all(
-                panel in panels and positive_int(span) and span <= len(tracks) for panel, span in spans.items()
+                panel in ids and positive_int(span) and span <= len(tracks) for panel, span in spans.items()
             ),
             "invalid breakpoint panel spans",
         )
-    return panels
+
+
+def validate_node(node, datasets, ids, *, root_column=False):
+    require(isinstance(node, dict), "layout node must be an object")
+    require("panel" not in node, "layout node attributes belong directly on the node")
+    validate_size(node)
+    axes = [axis for axis in ("columns", "rows") if axis in node]
+    require(len(axes) <= 1, "layout node cannot have both columns and rows")
+    node_id = named(node, "id") if "id" in node or not axes else None
+    if node_id:
+        require(node_id not in ids, f"duplicate layout node {node_id!r}")
+        ids.add(node_id)
+    if "title" in node:
+        named(node, "title")
+    require(
+        "stack_above_main_at_or_below_px" not in node or node_id == "city-selector",
+        "only the city selector can set its stacking width",
+    )
+    if node_id == "city-selector":
+        require(root_column and not axes, "city-selector must be a root column leaf")
+        require(positive_int(node.get("stack_above_main_at_or_below_px", 650)), "invalid city selector stacking width")
+    elif node_id in DEDICATED_PANELS:
+        require(not axes, f"{node_id!r} must be a leaf")
+    elif not axes:
+        validate_forecast(node, datasets, node_id)
+
+    if axes or node_id in DEDICATED_PANELS or node_id == "city-selector":
+        require(
+            not any(field in node for field in ("dataset", "presentation", "fields")),
+            "only forecast leaves can define forecast attributes",
+        )
+    require("breakpoints" not in node or axes == ["columns"], "only column groups can define breakpoints")
+    if axes:
+        children = node[axes[0]]
+        require(isinstance(children, list) and bool(children), f"{axes[0]} must be a nonempty list")
+        for child in children:
+            validate_node(child, datasets, ids)
+        if axes == ["columns"]:
+            validate_breakpoints(node, children)
 
 
 def validate_profile(profile):
@@ -98,24 +126,15 @@ def validate_profile(profile):
             dataset["interval"] in FIELDS and positive_int(dataset["count"]),
             "dataset needs a valid interval and positive integer count",
         )
-    sidebar = profile["left"]
-    named(sidebar, "id")
-    named(sidebar, "title")
-    validate_size(sidebar)
-    require(
-        positive_int(sidebar.get("stack_above_main_at_or_below_px", 650)),
-        "sidebar stacking width must be a positive integer",
-    )
-    rows = profile["right"]["rows"]
-    require(isinstance(rows, list) and bool(rows), "layout must have rows")
-    row_ids, panel_ids = set(), set()
-    for row in rows:
-        row_id = named(row, "id")
-        require(row_id not in row_ids, f"duplicate row {row_id!r}")
-        row_ids.add(row_id)
-        for panel_id in validate_row(row, datasets):
-            require(panel_id not in panel_ids, f"duplicate panel {panel_id!r}")
-            panel_ids.add(panel_id)
+    display = profile["display"]
+    require(isinstance(display, dict) and "rows" not in display, "the display root uses columns")
+    columns = display["columns"]
+    require(isinstance(columns, list) and len(columns) >= 2, "display needs a city selector and dashboard columns")
+    ids = set()
+    for column in columns:
+        validate_node(column, datasets, ids, root_column=True)
+    require("city-selector" in ids, "display needs a city-selector root column")
+    require("breakpoints" not in display, "root columns use the city selector stacking width")
     return profile
 
 

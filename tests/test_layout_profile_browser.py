@@ -29,10 +29,11 @@ def test_profile_picker_and_responsive_layout():
     alternate["profile"] = "Expanded"
     alternate["datasets"]["hourly-24"]["count"] = 72
     alternate["datasets"]["daily-10"]["count"] = 14
-    outlook = alternate["right"]["rows"][2]
+    outlook = alternate["display"]["columns"][1]["rows"][2]
     outlook.pop("breakpoints")
+    outlook["title"] = "Outlook Summary"
     outlook["columns"].reverse()
-    outlook["columns"][1]["panel"]["fields"].remove("low")
+    outlook["columns"][1]["fields"].remove("low")
     city = City("Example City", 10, 20)
     config = {**asdict(Config(home_city=city.id)), "cities": [{**asdict(city), "id": city.id}],
               "api_key_set": False, "api_key_status": "missing"}
@@ -44,13 +45,22 @@ def test_profile_picker_and_responsive_layout():
                "updated_at": 0, "stale": False}
     chart_daily = deepcopy(default)
     chart_daily["profile"] = "Daily as chart"
-    chart_daily["right"]["rows"][2]["columns"][0]["panel"]["presentation"] = "chart"
+    chart_daily["display"]["columns"][1]["rows"][2]["columns"][0]["presentation"] = "chart"
     hourly_bars = deepcopy(default)
     hourly_bars["profile"] = "Hourly bars and daily cards"
-    hourly_bars["right"]["rows"][1]["columns"][0]["panel"]["presentation"] = "horizontal-bars"
-    hourly_bars["right"]["rows"][2]["columns"][0]["panel"]["presentation"] = "cards"
-    new_panel = hourly_bars["right"]["rows"][2]["columns"][1]["panel"]
+    rows = hourly_bars["display"]["columns"][1]["rows"]
+    rows[1]["presentation"] = "horizontal-bars"
+    rows[2]["columns"][0]["presentation"] = "cards"
+    new_panel = rows[2]["columns"][1]
     new_panel.update(id="hourly-chart", dataset="hourly-24", fields=["time", "temperature"])
+    reordered = deepcopy(default)
+    reordered["profile"] = "Sidebar in the middle"
+    city_column, dashboard_column = reordered["display"]["columns"]
+    top, hourly, outlook = dashboard_column["rows"]
+    daily, chart, sun_sky = outlook["columns"]
+    outlook["columns"] = [{"rows": [daily, chart]}, sun_sky]
+    outlook.pop("breakpoints")
+    reordered["display"]["columns"] = [{"rows": [top, hourly]}, city_column, outlook]
     options = {"profiles": [alternate, default]}
 
     def serve(route):
@@ -106,6 +116,9 @@ def test_profile_picker_and_responsive_layout():
         expect(page.locator("#days .day")).to_have_count(14)
         expect(page.locator("#chart .chart-hit")).to_have_count(14)
         expect(page.locator("#chart polyline")).to_have_count(1)
+        group = page.get_by_role("region", name="Outlook Summary")
+        expect(group.get_by_role("heading", name="Outlook Summary")).to_be_attached()
+        expect(group.locator("#chart")).to_be_attached()
 
         page.reload()
         expect(page.locator("#hours .hour")).to_have_count(72)
@@ -141,7 +154,7 @@ def test_profile_picker_and_responsive_layout():
         picker = open_settings()
         expect(status).to_have_text("Using: Expanded")
         expect(picker).to_have_value("")
-        options["profiles"] = [default, chart_daily, hourly_bars]
+        options["profiles"] = [default, chart_daily, hourly_bars, reordered]
         page.reload()
         picker = open_settings()
         daily = page.locator('[data-layout-panel="daily-forecast"]')
@@ -162,6 +175,26 @@ def test_profile_picker_and_responsive_layout():
         expect(daily.locator(".day .range-bar")).to_have_count(10)
         expect(hourly.locator(".hour")).to_have_count(24)
         expect(hourly_chart).to_have_count(0)
+
+        picker.select_option("Sidebar in the middle")
+        page.get_by_role("button", name="Close settings").click()
+        sidebar = page.locator("#city-sidebar")
+        overview = page.locator('[data-layout-group="outlook"]')
+        page.set_viewport_size({"width": 1400, "height": 900})
+        assert hourly.bounding_box()["x"] < sidebar.bounding_box()["x"] < overview.bounding_box()["x"]
+        chart = overview.locator('[data-layout-panel="temperature-precipitation"]')
+        sky = overview.locator('[data-layout-panel="sun-sky"]')
+        assert daily.bounding_box()["y"] < chart.bounding_box()["y"]
+        assert chart.bounding_box()["x"] < sky.bounding_box()["x"]
+        page.set_viewport_size({"width": 650, "height": 900})
+        page.wait_for_function(
+            "() => getComputedStyle(document.querySelector('[data-layout-group=outlook] > .layout-profile-row'))"
+            ".gridTemplateColumns.split(' ').length === 1",
+        )
+        assert sidebar.bounding_box()["y"] < hourly.bounding_box()["y"] < overview.bounding_box()["y"]
+        assert chart.bounding_box()["y"] < sky.bounding_box()["y"]
+        picker = open_settings()
+        picker.select_option("")
 
         options["profiles"] = []
         page.reload()

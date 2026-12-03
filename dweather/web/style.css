@@ -793,10 +793,10 @@ body.light.weather-page {
 .layout-profile-control select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .layout-profile-icon { width:1em; height:1em; vertical-align:middle; fill:none; stroke:currentColor; stroke-width:2; }
 .layout-profile-rows { display:none; }
-.profile-layout .layout-profile-rows { display:grid; gap:14px; }
-.layout-profile-row { display:grid; gap:14px; }
-.layout-profile-row > .panel { min-width:0; min-height:0; margin:0; }
-.layout-profile-row > .panel.user-height { height:auto !important; }
+.layout-profile-row, .layout-profile-stack { display:grid; gap:14px; }
+.layout-profile-group, .layout-profile-root-item { min-width:0; min-height:0; }
+.layout-profile-group.panel, .layout-profile-row > .panel, .layout-profile-stack > .panel { margin:0; min-width:0; }
+.profile-layout .panel.user-height { height:auto !important; }
 .profile-layout > .panel-resize-handle { display:none; }
 
 .layout.profile-sidebar:not(.profile-sidebar-stacked) {
@@ -806,6 +806,27 @@ body.light.weather-page {
 .profile-sidebar-stacked { display:block; }
 .layout.profile-sidebar:not(.profile-sidebar-stacked):not(.profile-fixed-sidebar) .sidebar-resize { display:block; }
 .profile-sidebar-stacked .sidebar-resize, .profile-fixed-sidebar .sidebar-resize { display:none; }
+
+.layout.profile-sidebar.profile-root-grid {
+  display:grid;
+  grid-template-columns:var(--profile-root-tracks);
+  grid-template-rows:1fr;
+}
+.layout.profile-root-grid.profile-sidebar-stacked { grid-template-rows:auto 1fr; }
+.profile-root-grid > #city-sidebar { grid-row:1; z-index:1; }
+.profile-root-grid > main {
+  display:grid;
+  grid-template-columns:subgrid;
+  grid-column:1 / -1;
+  grid-row:1;
+  align-content:start;
+  padding:0;
+}
+.profile-root-grid.profile-sidebar-stacked > main { grid-row:2; }
+.profile-root-grid #dashboard, .profile-root-grid .layout-profile-rows { display:contents; }
+.profile-root-grid #empty { grid-row:1; margin:24px var(--main-inset); }
+.profile-root-grid main > footer { grid-column:1 / -1; padding:0 var(--main-inset) 24px; }
+.layout-profile-root-item { container-type:inline-size; padding:24px var(--main-inset) 0; }
 
 @media (max-width:600px) {
   .layout-profile-control { justify-items:stretch; }

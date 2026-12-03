@@ -9,6 +9,7 @@ window.dweatherLayouts = (() => {
   const shell = document.querySelector(".layout");
   const sidebar = document.querySelector("#city-sidebar");
   const bottom = dashboard.querySelector(".bottom");
+  const empty = document.querySelector("#empty");
   const panels = new Map([...dashboard.querySelectorAll("[data-layout-panel]")].map(marker => {
     const node = marker.closest(".panel");
     return [marker.dataset.layoutPanel, {
@@ -35,13 +36,14 @@ window.dweatherLayouts = (() => {
     ["temperature-precipitation", { interval: "daily", count: 10, presentation: "chart",
       fields: ["date", "high", "low", "precipitation_probability"] }],
   ].map(([id, settings]) => ({ ...settings, target: panels.get(id).content }));
-  let profiles = [], active = null, forecastViews = defaults, redraw;
+  let profiles = [], active = null, forecastViews = defaults, columnGroups = [], redraw;
 
   function createForecastPanel(id) {
     const node = document.createElement("section");
     node.className = "panel";
     node.dataset.layoutPanel = id;
     const title = document.createElement("h3");
+    title.textContent = id;
     const content = document.createElement("div");
     node.append(title, content);
     return { node, title, content };
@@ -68,88 +70,138 @@ window.dweatherLayouts = (() => {
 
   function matchesBuiltIn(profile) {
     if (!profile) return true;
-    const rows = profile.right.rows;
-    if (rows.length !== 3) return false;
-    const standardTracks = [["1fr"], ["1fr"], ["1fr", "1.35fr", "0.85fr"]];
-    if (!rows.every((row, index) => row.columns.length === builtInGroups[index].length &&
-        row.columns.every((column, slot) => column.panel.id === builtInGroups[index][slot] &&
-          size(column) === standardTracks[index][slot]) && size(row, "auto") === "auto")) return false;
-    const rules = rows[2].breakpoints || [];
+    const [city, content, ...extra] = profile.display.columns;
+    if (extra.length || city.id !== "city-selector" || content.title || size(content) !== "1fr") return false;
+    const rows = content.rows;
+    if (rows?.length !== 3) return false;
+    const [current, hourly, outlook] = rows;
+    if (current.id !== builtInGroups[0][0] || hourly.id !== builtInGroups[1][0] ||
+        rows.some(row => size(row, "auto") !== "auto") || outlook.title ||
+        outlook.columns?.length !== builtInGroups[2].length) return false;
+    const tracks = ["1fr", "1.35fr", "0.85fr"];
+    if (!outlook.columns.every((column, index) =>
+      column.id === builtInGroups[2][index] && size(column) === tracks[index])) return false;
+    const rules = outlook.breakpoints || [];
     const medium = rules.find(rule => rule.max_width_px === 900);
     const narrow = rules.find(rule => rule.max_width_px === 650);
-    return !rows[0].breakpoints?.length && !rows[1].breakpoints?.length && rules.length === 2 &&
+    return rules.length === 2 &&
       medium?.columns.length === 2 && medium.columns.every(track => size(track) === "1fr") &&
       medium.panel_spans?.["sun-sky"] === 2 && !Object.entries(medium.panel_spans)
         .some(([id, span]) => id !== "sun-sky" && span !== 1) &&
       narrow?.columns.length === 1 && size(narrow.columns[0]) === "1fr";
   }
 
+  function gridTrack(track) {
+    return track.endsWith("fr") ? "minmax(0, " + track + ")" : track;
+  }
+
   function reflow() {
-    const left = active?.left;
-    const stacked = left && window.innerWidth <= (left.stack_above_main_at_or_below_px || 650);
-    shell.classList.toggle("profile-sidebar", Boolean(left));
+    const columns = active?.display.columns ?? [];
+    const cityIndex = columns.findIndex(node => node.id === "city-selector");
+    const city = columns[cityIndex];
+    const stacked = city && window.innerWidth <= (city.stack_above_main_at_or_below_px ?? 650);
+    shell.classList.toggle("profile-sidebar", Boolean(city));
     shell.classList.toggle("profile-sidebar-stacked", Boolean(stacked));
-    const sidebarSize = left ? size(left, "340px") : "340px";
-    const useSavedSidebar = sidebarSize === "340px";
-    const simpleGridWidth = sidebarSize.endsWith("fr") ? "minmax(0, " + sidebarSize + ")" : sidebarSize;
+    const sidebarSize = city ? size(city, "340px") : "340px";
+    const useSavedSidebar = !city || (sidebarSize === "340px" && cityIndex === 0);
+    const sidebarTrack = useSavedSidebar ? "var(--sidebar-width, 340px)" : gridTrack(sidebarSize);
     shell.classList.toggle("profile-fixed-sidebar", !useSavedSidebar);
-    shell.style.setProperty("--profile-sidebar-width", useSavedSidebar ? "var(--sidebar-width, 340px)" : simpleGridWidth);
-    if (!dashboard.classList.contains("profile-layout")) return;
-    active.right.rows.forEach((row, index) => {
-      const node = rowsHost.children[index];
-      const tracks = columnPlan(row);
-      const breakpoint = breakpointFor(row);
-      node.style.gridTemplateColumns = tracks.map(track => track.endsWith("fr") ? "minmax(0, " + track + ")" : track).join(" ");
-      row.columns.forEach(({ panel }, column) => {
-        const responsiveSpan = !row.breakpoints?.length && tracks.length === 2 &&
-          row.columns.length % 2 && column === row.columns.length - 1 ? 2 : 1;
-        const span = breakpoint?.panel_spans?.[panel.id] || responsiveSpan;
-        node.children[column].style.gridColumn = span > 1 ? "span " + span : "";
-      });
+    shell.style.setProperty("--profile-sidebar-width", sidebarTrack);
+    if (!shell.classList.contains("profile-root-grid")) return;
+
+    const tracks = columns.map((node, index) => index === cityIndex ? sidebarTrack : gridTrack(size(node)));
+    shell.style.setProperty("--profile-root-tracks", stacked ? "minmax(0, 1fr)" : tracks.join(" "));
+    sidebar.style.gridColumn = stacked ? "1" : String(cityIndex + 1);
+    empty.style.gridColumn = stacked || cityIndex !== 0 ? "1" : "2";
+    let dashboardIndex = 0;
+    columns.forEach((node, index) => {
+      if (index !== cityIndex) rowsHost.children[dashboardIndex++].style.gridColumn = stacked ? "1" : String(index + 1);
     });
+
+    for (const { node, grid } of columnGroups) {
+      const tracks = columnPlan(node);
+      const breakpoint = breakpointFor(node);
+      grid.style.gridTemplateColumns = tracks.map(gridTrack).join(" ");
+      node.columns.forEach((column, index) => {
+        const wrap = !node.breakpoints?.length && tracks.length === 2 &&
+          node.columns.length % 2 && index === node.columns.length - 1;
+        const span = breakpoint?.panel_spans?.[column.id] ?? (wrap ? 2 : 1);
+        grid.children[index].style.gridColumn = span > 1 ? "span " + span : "";
+      });
+    }
+  }
+
+  function forecastView(node) {
+    const known = panels.get(node.id);
+    const view = known ?? createForecastPanel(node.id);
+    if (node.title) view.title.textContent = node.title;
+    if (!view.content) return view.node;
+    const { interval, count } = active.datasets[node.dataset];
+    forecastViews.push({ interval, count, presentation: node.presentation, fields: node.fields, target: view.content });
+    return view.node;
+  }
+
+  function renderNode(node) {
+    const children = node.columns ?? node.rows;
+    if (!children) return forecastView(node);
+
+    const group = document.createElement(node.title ? "section" : "div");
+    group.className = node.title ? "panel layout-profile-group" : "layout-profile-group";
+    if (node.id) group.dataset.layoutGroup = node.id;
+    if (node.title) {
+      group.setAttribute("aria-label", node.title);
+      const title = document.createElement("h3");
+      title.textContent = node.title;
+      group.append(title);
+    }
+    const grid = document.createElement("div");
+    grid.className = node.columns ? "layout-profile-row" : "layout-profile-stack";
+    grid.append(...children.map(renderNode));
+    if (node.columns) columnGroups.push({ node, grid });
+    else grid.style.gridTemplateRows = children.map(child => gridTrack(size(child, "auto"))).join(" ");
+    group.append(grid);
+    return group;
   }
 
   function arrange(profile) {
     active = profile;
     const legacy = matchesBuiltIn(profile);
     dashboard.classList.toggle("profile-layout", !legacy);
+    shell.classList.toggle("profile-root-grid", !legacy);
+    sidebar.style.gridColumn = "";
+    empty.style.gridColumn = "";
     for (const panel of panels.values()) {
       panel.title.textContent = panel.text;
       panel.node.style.gridColumn = "";
       unused.append(panel.node);
     }
     rowsHost.replaceChildren();
+    columnGroups = [];
     bottom.hidden = !legacy;
-    const views = new Map(panels);
     forecastViews = profile ? [] : defaults;
-    for (const row of profile?.right.rows || []) {
-      for (const { panel } of row.columns) {
-        const view = views.get(panel.id) || createForecastPanel(panel.id);
-        views.set(panel.id, view);
-        view.title.textContent = panel.title;
-        if (!view.content) continue;
-        const { interval, count } = profile.datasets[panel.dataset];
-        forecastViews.push({ interval, count, presentation: panel.presentation,
-          fields: panel.fields, target: view.content });
-      }
-    }
+
+    const columns = profile?.display.columns ?? [];
+    const city = columns.find(node => node.id === "city-selector");
+    if (city?.title) sidebar.setAttribute("aria-label", city.title);
+    else sidebar.removeAttribute("aria-label");
     if (legacy) {
+      if (profile) {
+        const [current, hourly, outlook] = columns[1].rows;
+        for (const node of [current, hourly, ...outlook.columns]) forecastView(node);
+      }
       for (const [id] of builtInGroups.slice(0, 2)) dashboard.insertBefore(panels.get(id).node, bottom);
       for (const id of builtInGroups[2]) {
         bottom.insertBefore(panels.get(id).node, bottom.querySelector(".panel-resize-handle"));
       }
     } else {
-      rowsHost.style.gridTemplateRows = profile.right.rows.map(row => size(row, "auto")).join(" ");
-      for (const row of profile.right.rows) {
-        const node = document.createElement("div");
-        node.className = "layout-profile-row";
-        for (const { panel } of row.columns) node.append(views.get(panel.id).node);
-        rowsHost.append(node);
+      for (const node of columns) {
+        if (node === city) continue;
+        const cell = document.createElement("div");
+        cell.className = "layout-profile-root-item";
+        cell.append(renderNode(node));
+        rowsHost.append(cell);
       }
     }
-    const sidebarName = profile?.left.title;
-    if (sidebarName) sidebar.setAttribute("aria-label", sidebarName);
-    else sidebar.removeAttribute("aria-label");
     reflow();
   }
 
