@@ -1,0 +1,131 @@
+// dWeather layout draft. This file uses JSON with comments (JSONC).
+//
+// Enumerated attributes and valid values:
+//   datasets.<name>.interval = "hourly" | "daily"
+//   panel.presentation = "cards" | "horizontal-bars" | "chart"
+//   panel.fields[] for an "hourly" dataset =
+//     "time" | "icon" | "temperature" | "precipitation_probability"
+//   panel.fields[] for a "daily" dataset =
+//     "date" | "icon" | "low" | "high" | "precipitation_probability"
+//
+// Reference values come from this file. panel.dataset references a key in
+// datasets, and each panel_spans key references a panel.id in the same row.
+//
+// Default sizes use one unit per item. Choose default_size_px for pixels,
+// default_size_percent for a share of available space (50 means 50%), or default_size_weight
+// for a positive ratio relative to other items (2 gets twice the share of 1).
+// Sizes on the sidebar and columns set widths. Sizes on rows set heights.
+// Omit a default size to let the layout size the item automatically.
+{
+  // Name of this layout profile.
+  "profile": "default",
+  // Forecast datasets are named here so panels can share the same forecast window.
+  // Count is the number of entries at the selected interval.
+  "datasets": {
+    "hourly-24": {
+      "interval": "hourly",
+      "count": 24
+    },
+    "daily-10": {
+      "interval": "daily",
+      "count": 10
+    }
+  },
+  // City sidebar. The id identifies the sidebar and title is its display name.
+  "left": {
+    "id": "city-selector",
+    "title": "City Selector",
+    "default_size_px": 340,
+    // At or below this viewport width in pixels, the sidebar moves above the dashboard.
+    "stack_above_main_at_or_below_px": 650
+  },
+  // Main dashboard. Rows are ordered top to bottom.
+  "right": {
+    "rows": [
+      {
+        // Each row has a stable id. Columns are ordered left to right.
+        "id": "current",
+        "columns": [
+          {
+            "default_size_weight": 1,
+            // Each column holds a panel. The id identifies it and title is its display name.
+            // Current Conditions and Sun & Sky use their dedicated views.
+            "panel": {
+              "id": "current-conditions",
+              "title": "Current Conditions"
+            }
+          }
+        ]
+      },
+      {
+        "id": "hourly",
+        "columns": [
+          {
+            "default_size_weight": 1,
+            "panel": {
+              "id": "hourly-forecast",
+              "title": "Hourly Forecast",
+              "dataset": "hourly-24",
+              "presentation": "cards",
+              "fields": ["time", "icon", "temperature", "precipitation_probability"]
+            }
+          }
+        ]
+      },
+      {
+        "id": "outlook",
+        "columns": [
+          {
+            "default_size_weight": 1,
+            "panel": {
+              "id": "daily-forecast",
+              "title": "Daily Forecast",
+              "dataset": "daily-10",
+              "presentation": "horizontal-bars",
+              "fields": ["date", "icon", "low", "high", "precipitation_probability"]
+            }
+          },
+          {
+            "default_size_weight": 1.35,
+            "panel": {
+              "id": "temperature-precipitation",
+              "title": "10-Day Temperature & Precipitation",
+              "dataset": "daily-10",
+              "presentation": "chart",
+              "fields": ["date", "high", "low", "precipitation_probability"]
+            }
+          },
+          {
+            "default_size_weight": 0.85,
+            "panel": {
+              "id": "sun-sky",
+              "title": "Sun & Sky"
+            }
+          }
+        ],
+        // Optional row overrides. Use the smallest max_width_px at or above the viewport width.
+        // Breakpoint columns set track sizes. Panels flow in their original order.
+        // Panel spans map panel IDs to track counts. An omitted panel spans one track.
+        "breakpoints": [
+          {
+            "max_width_px": 900,
+            "columns": [
+              { "default_size_weight": 1 },
+              { "default_size_weight": 1 }
+            ],
+            "panel_spans": {
+              "sun-sky": 2
+            }
+          },
+          {
+            "max_width_px": 650,
+            "columns": [
+              { "default_size_weight": 1 }
+            ],
+            "panel_spans": {}
+          }
+        ]
+      }
+    ]
+  }
+}
