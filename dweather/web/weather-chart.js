@@ -1,21 +1,26 @@
 /* Render the weather chart and its accessible readouts. */
-function renderChart(days, units, fields = ["date", "high", "low", "precipitation_probability"]) {
-  const container = $("chart");
+function renderChart(readings, units, fields = ["date", "high", "low", "precipitation_probability"],
+    { target = $("chart"), interval = "daily" } = {}) {
   const has = field => fields.includes(field);
-  const series = [["high", "var(--chart-high)"], ["low", "var(--chart-low)"]].filter(([key]) => has(key));
-  const legend = container.parentElement.querySelector(".chart-legend");
-  for (const key of ["high", "low"]) legend.querySelector(`[data-chart-series="${key}"]`).hidden = !has(key);
-  container.replaceChildren();
-  if (!days.length) return;
+  const hourly = interval === "hourly";
+  const series = [["high", "var(--chart-high)"], ["low", "var(--chart-low)"], ["temperature", "var(--chart-high)"]]
+    .filter(([key]) => has(key));
+  const legend = target.parentElement.querySelector(".chart-legend");
+  if (legend) {
+    legend.hidden = hourly || !series.length;
+    for (const item of legend.querySelectorAll("[data-chart-series]")) item.hidden = !has(item.dataset.chartSeries);
+  }
+  target.replaceChildren();
+  if (!readings.length) return;
   const ns = "http://www.w3.org/2000/svg",
     svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 400 230");
   svg.setAttribute("role", "group");
   svg.setAttribute(
     "aria-label",
-    `${days.length}-day forecast chart`,
+    `${readings.length}-${hourly ? "hour" : "day"} forecast chart`,
   );
-  const vals = days.flatMap(d => series.map(([key]) => d[key])).filter(Number.isFinite),
+  const vals = readings.flatMap(d => series.map(([key]) => d[key])).filter(Number.isFinite),
     low = vals.length ? Math.min(...vals) : 0,
     high = vals.length ? Math.max(...vals) : 1;
   // Four evenly spaced, rounded ticks must cover all temperatures, including negatives.
@@ -29,8 +34,12 @@ function renderChart(days, units, fields = ["date", "high", "low", "precipitatio
     min = Math.floor(low / step) * step;
   }
   const span = 3 * step,
-    x = (i) => 48 + (i * 332) / Math.max(1, days.length - 1),
+    spacing = 332 / Math.max(1, readings.length - 1),
+    x = (i) => 48 + i * spacing,
     y = (value) => 135 - ((value - min) * 115) / span;
+  const hitRadius = Math.min(18, spacing / 2);
+  const rainWidth = Math.min(10, spacing * 0.75);
+  const labelStep = hourly ? Math.ceil(readings.length / 10) : 1;
   const unit = document.createElementNS(ns, "text");
   unit.setAttribute("x", "38");
   unit.setAttribute("y", "11");
@@ -84,7 +93,7 @@ function renderChart(days, units, fields = ["date", "high", "low", "precipitatio
     const line = document.createElementNS(ns, "polyline");
     line.setAttribute(
       "points",
-      days
+      readings
         .map((d, i) =>
           Number.isFinite(d[key])
             ? `${x(i)},${y(d[key])}`
@@ -99,25 +108,25 @@ function renderChart(days, units, fields = ["date", "high", "low", "precipitatio
     line.setAttribute("stroke-linejoin", "round");
     line.setAttribute("stroke-linecap", "round");
     svg.append(line);
-    days.forEach((day, i) => {
-      if (!Number.isFinite(day[key])) return;
+    readings.forEach((reading, i) => {
+      if (!Number.isFinite(reading[key])) return;
       const point = document.createElementNS(ns, "circle");
       point.setAttribute("cx", x(i));
-      point.setAttribute("cy", y(day[key]));
+      point.setAttribute("cy", y(reading[key]));
       point.setAttribute("r", "3");
       point.setAttribute("fill", color);
       svg.append(point);
     });
   }
-  days.forEach((d, i) => {
+  readings.forEach((d, i) => {
     const bar = document.createElementNS(ns, "rect"),
       height = Math.min(
         30,
         Math.max(0, (d.precipitation_probability || 0) * 0.3),
       );
-    bar.setAttribute("x", x(i) - 5);
+    bar.setAttribute("x", x(i) - rainWidth / 2);
     bar.setAttribute("y", 200 - height);
-    bar.setAttribute("width", 10);
+    bar.setAttribute("width", rainWidth);
     bar.setAttribute("class", "chart-precipitation-bar");
     bar.setAttribute("rx", "2");
     bar.setAttribute("height", height);
@@ -125,26 +134,27 @@ function renderChart(days, units, fields = ["date", "high", "low", "precipitatio
     const color = probability >= 75 ? "#1d4ed8" : probability >= 50 ? "#3b82f6" : probability >= 20 ? "#60a5fa" : "#93c5fd";
     bar.setAttribute("fill", color);
     if (has("precipitation_probability")) svg.append(bar);
-    const day = new Date(`${d.date}T12:00:00`).toLocaleDateString("en-US", {
-        weekday: "short",
-      }),
-      label = document.createElementNS(ns, "text");
+    const dateField = hourly ? "time" : "date";
+    const date = hourly ? formatWallTime(d.time, true) :
+      new Date(`${d.date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
+    const label = document.createElementNS(ns, "text");
     label.setAttribute("x", x(i));
     label.setAttribute("y", "221");
     label.setAttribute("text-anchor", "middle");
     label.setAttribute("fill", "currentColor");
     label.setAttribute("font-size", "10");
-    label.textContent = day;
-    if (has("date")) svg.append(label);
+    label.textContent = [has(dateField) ? date : "", has("icon") ? icon(d.icon) : ""].filter(Boolean).join(" ");
+    if (label.textContent && i % labelStep === 0) svg.append(label);
     const hit = document.createElementNS(ns, "rect"),
-      tipText = [has("date") ? day : `Day ${i + 1}`,
+      tipText = [has(dateField) ? date : `${hourly ? "Hour" : "Day"} ${i + 1}`,
+        ...(has("icon") && d.icon ? [d.icon.replaceAll("-", " ")] : []),
         ...series.map(([key]) => `${key} ${display(d[key], "°")}`),
         ...(has("precipitation_probability") ? [`precipitation ${display(d.precipitation_probability, "%")}`] : []),
       ].join(", ");
-    const hitLeft = Math.max(44, x(i) - 18);
+    const hitLeft = Math.max(44, x(i) - hitRadius);
     hit.setAttribute("x", hitLeft);
     hit.setAttribute("y", "0");
-    hit.setAttribute("width", x(i) + 18 - hitLeft);
+    hit.setAttribute("width", x(i) + hitRadius - hitLeft);
     hit.setAttribute("height", "210");
     hit.setAttribute("fill", "transparent");
     hit.setAttribute("tabindex", "0");
@@ -160,5 +170,5 @@ function renderChart(days, units, fields = ["date", "high", "low", "precipitatio
     });
     svg.append(hit);
   });
-  container.append(svg);
+  target.append(svg);
 }

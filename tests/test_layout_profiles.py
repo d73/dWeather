@@ -26,6 +26,17 @@ def test_bootstrap_returns_valid_profiles_in_filename_order(tmp_path, monkeypatc
     broken = deepcopy(sample)
     broken["right"]["rows"][2]["breakpoints"][1]["panel_spans"] = {"sun-sky": 2}
     (directory / "E.json").write_text(json.dumps(broken), encoding="utf-8")
+    (directory / "F.json").write_text(
+        json.dumps({**sample, "profile": "overflow"})[:-1] + ', "extra": 1e500}', encoding="utf-8",
+    )
+    (directory / "G.json").write_text(json.dumps({**sample, "profile": "oversized integer", "extra": 10**400}),
+                                      encoding="utf-8")
+    (directory / "H.json").write_text(json.dumps({**sample, "profile": "invalid Unicode", "extra": "\ud800"}),
+                                      encoding="utf-8")
+    presentation = deepcopy(sample)
+    presentation["profile"] = "different presentation"
+    presentation["right"]["rows"][2]["columns"][0]["panel"]["presentation"] = "chart"
+    (directory / "I.json").write_text(json.dumps(presentation), encoding="utf-8")
     (directory / "not-a-profile.txt").write_text(json.dumps(sample), encoding="utf-8")
     (directory / "not-a-file.json").mkdir()
     monkeypatch.setattr(server, "PROJECT_ROOT", tmp_path)
@@ -34,10 +45,11 @@ def test_bootstrap_returns_valid_profiles_in_filename_order(tmp_path, monkeypatc
     with closing(TestClient(server.app, base_url="http://localhost", client=("127.0.0.1", 12345))) as client:
         response = client.get("/api/bootstrap")
     assert response.status_code == 200
-    assert response.json()["layout_profiles"] == [first, sample]
+    assert response.json()["layout_profiles"] == [first, sample, presentation]
     assert "duplicate layout 'Default' in b.json; using A.jsonc" in caplog.text
     assert "Ignoring layout D.json" in caplog.text
-    assert "Ignoring layout E.json" in caplog.text
+    for filename in ("E.json", "F.json", "G.json", "H.json"):
+        assert f"Ignoring layout {filename}" in caplog.text
 
 
 def test_missing_empty_and_unusable_layout_directories(tmp_path):

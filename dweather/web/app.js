@@ -15,44 +15,42 @@ let config,
   configDismissed = false,
   sessionToken = "",
   serverSupportsSession = false;
-const hourlyStrip = $("hours");
-hourlyStrip.tabIndex = 0;
-hourlyStrip.setAttribute("role", "region");
-hourlyStrip.setAttribute(
-  "aria-label",
-  "Hourly forecast; drag or use left and right arrow keys to scroll",
-);
-let dragStart = null;
-hourlyStrip.addEventListener("pointerdown", (event) => {
-  if (event.pointerType !== "mouse" || event.button !== 0) return;
-  dragStart = {
-    x: event.clientX,
-    scroll: hourlyStrip.scrollLeft,
-    id: event.pointerId,
-  };
-  hourlyStrip.setPointerCapture(event.pointerId);
-  hourlyStrip.classList.add("dragging");
-});
-hourlyStrip.addEventListener("pointermove", (event) => {
-  if (dragStart && event.pointerId === dragStart.id)
-    hourlyStrip.scrollLeft = dragStart.scroll - (event.clientX - dragStart.x);
-});
-function endHourlyDrag(event) {
-  if (!dragStart || event.pointerId !== dragStart.id) return;
-  dragStart = null;
-  hourlyStrip.classList.remove("dragging");
-}
-hourlyStrip.addEventListener("pointerup", endHourlyDrag);
-hourlyStrip.addEventListener("pointercancel", endHourlyDrag);
-hourlyStrip.addEventListener("lostpointercapture", endHourlyDrag);
-hourlyStrip.addEventListener("keydown", (event) => {
-  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-  event.preventDefault();
-  hourlyStrip.scrollBy({
-    left: event.key === "ArrowRight" ? 160 : -160,
-    behavior: "auto",
+const boundForecastStrips = new WeakSet();
+function bindForecastStrip(strip) {
+  if (boundForecastStrips.has(strip)) return;
+  boundForecastStrips.add(strip);
+  let dragStart = null;
+  strip.addEventListener("pointerdown", (event) => {
+    if (!strip.classList.contains("hours") || event.pointerType !== "mouse" || event.button !== 0) return;
+    dragStart = {
+      x: event.clientX,
+      scroll: strip.scrollLeft,
+      id: event.pointerId,
+    };
+    strip.setPointerCapture(event.pointerId);
+    strip.classList.add("dragging");
   });
-});
+  strip.addEventListener("pointermove", (event) => {
+    if (dragStart && event.pointerId === dragStart.id)
+      strip.scrollLeft = dragStart.scroll - (event.clientX - dragStart.x);
+  });
+  function endDrag(event) {
+    if (!dragStart || event.pointerId !== dragStart.id) return;
+    dragStart = null;
+    strip.classList.remove("dragging");
+  }
+  strip.addEventListener("pointerup", endDrag);
+  strip.addEventListener("pointercancel", endDrag);
+  strip.addEventListener("lostpointercapture", endDrag);
+  strip.addEventListener("keydown", (event) => {
+    if (!strip.classList.contains("hours") || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    event.preventDefault();
+    strip.scrollBy({
+      left: event.key === "ArrowRight" ? 160 : -160,
+      behavior: "auto",
+    });
+  });
+}
 const icon = (name) =>
   ({
     "clear-day": "☀️",
@@ -946,16 +944,128 @@ function renderArtwork() {
     }
   });
 }
+function forecastLabel(reading, interval, index, markToday = false) {
+  if (interval === "hourly") return formatWallTime(reading.time, true);
+  if (markToday && index === 0) return "Today";
+  return new Date(`${reading.date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
+}
+
+function forecastField(reading, field, interval, index) {
+  if (field === "date" || field === "time") {
+    return element("span", forecastLabel(reading, interval, index, true), field === "time" ? "hour-time" : null);
+  }
+  if (field === "icon") {
+    const label = reading.icon || "Weather";
+    if (interval === "daily") return element("span", icon(reading.icon), null, label);
+    const condition = element("span", icon(reading.icon));
+    condition.setAttribute("aria-label", label.replaceAll("-", " "));
+    return condition;
+  }
+  if (field === "precipitation_probability") {
+    const value = display(reading[field], "%");
+    const precipitation = element("small", "💧 " + value);
+    precipitation.setAttribute("aria-label", "Precipitation probability " + value);
+    return precipitation;
+  }
+  return element("strong", display(reading[field], "°"));
+}
+
+function renderForecastCards(target, readings, interval, fields) {
+  readings.forEach((reading, index) => {
+    const card = element("div", null, "hour");
+    card.append(...fields.map(field => forecastField(reading, field, interval, index)));
+    target.append(card);
+  });
+}
+
+function renderForecastBars(target, readings, interval, fields) {
+  const show = field => fields.includes(field);
+  const hourly = interval === "hourly";
+  const measures = (hourly ? ["temperature"] : ["low", "high"]).filter(show);
+  const precipitationOnly = !measures.length && show("precipitation_probability");
+  const temps = readings.flatMap(reading => measures.map(field => reading[field])).filter(Number.isFinite);
+  const min = precipitationOnly ? 0 : Math.min(...temps);
+  const max = precipitationOnly ? 100 : Math.max(...temps);
+  const span = max - min || 1;
+  readings.forEach((reading, index) => {
+    const row = element("div", null, hourly ? "day forecast-hourly-bar" : "day");
+    const label = [hourly ? "time" : "date", "icon", "precipitation_probability"];
+    for (const field of label) {
+      if (field === "precipitation_probability") {
+        const value = display(reading[field], "%");
+        row.append(show(field) ? element("span", "💧" + value, null, "Precipitation probability") : element("span"));
+      } else {
+        row.append(show(field) ? forecastField(reading, field, interval, index) : element("span"));
+      }
+    }
+    const values = measures.map(field => reading[field]);
+    const range = element("span", null, "range", measures.map(field =>
+      (field === "low" ? "Low" : field) + " " + display(reading[field], "°")).join(", "));
+    const track = element("span", null, "range-track");
+    range.append(
+      element("span", show("low") ? display(reading.low, "°") : ""),
+      track,
+      element("span", show("high") ? display(reading.high, "°") : ""),
+    );
+    if (hourly && measures.length) range.lastChild.textContent = display(reading.temperature, "°");
+    if (precipitationOnly || (values.length && values.every(Number.isFinite))) {
+      const bar = element("span", null, "range-bar");
+      const start = precipitationOnly || values.length === 1 ? min : values[0];
+      const end = precipitationOnly ? reading.precipitation_probability : values.at(-1);
+      if (Number.isFinite(end)) {
+        bar.style.marginLeft = Math.max(0, ((start - min) / span) * 100) + "%";
+        bar.style.width = Math.max(3, ((end - start) / span) * 100) + "%";
+        track.append(bar);
+      }
+    }
+    range.hidden = !measures.length && !precipitationOnly;
+    row.append(range);
+    target.append(row);
+  });
+}
+
+const forecastRenderers = {
+  cards: renderForecastCards,
+  "horizontal-bars": renderForecastBars,
+  chart(target, readings, interval, fields) {
+    renderChart(readings, config.units, fields, { target, interval });
+  },
+};
+
+function renderForecastViews(days) {
+  const cutoff = Date.now() - 3600000;
+  const forecasts = {
+    daily: days,
+    hourly: days.flatMap(day => day.hours).filter(hour => hour.epoch == null || hour.epoch * 1000 >= cutoff),
+  };
+  for (const { target, presentation, interval, count, fields } of window.dweatherLayouts.forecastViews()) {
+    const cards = presentation === "cards";
+    target.classList.toggle("hours", cards);
+    target.classList.toggle("forecast-bars", presentation === "horizontal-bars");
+    target.classList.toggle("chart", presentation === "chart");
+    const legend = target.parentElement.querySelector(".chart-legend");
+    if (legend) legend.hidden = presentation !== "chart";
+    if (cards) {
+      bindForecastStrip(target);
+      target.tabIndex = 0;
+      target.setAttribute("role", "region");
+      target.setAttribute("aria-label", (interval === "hourly" ? "Hourly" : "Daily") +
+        " forecast; drag or use left and right arrow keys to scroll");
+    } else {
+      for (const attribute of ["tabindex", "role", "aria-label"]) target.removeAttribute(attribute);
+    }
+    if (presentation !== "chart") target.replaceChildren();
+    forecastRenderers[presentation](target, forecasts[interval].slice(0, count), interval, fields);
+  }
+}
+
 function renderWeather(result) {
   lastWeatherResult = result;
   lastWeatherCity = selected;
   window.sunSky.render(result.weather, config.units, Boolean(result.stale), result.updated_at);
   const w = result.weather,
     c = w.current,
-    hourlyProfile = window.dweatherLayouts.panel("hourly-forecast"),
-    dailyProfile = window.dweatherLayouts.panel("daily-forecast"),
-    chartProfile = window.dweatherLayouts.panel("temperature-precipitation"),
-    days = w.days.slice(0, dailyProfile?.count ?? 10),
+    days = w.days,
     unit = config.units === "imperial" ? "°F" : "°C",
     speed = config.units === "imperial" ? "mph" : "km/h";
   applyArtwork(w.artwork);
@@ -995,80 +1105,7 @@ function renderWeather(result) {
   metric(m, "feels", feels, `Feels like ${feels}`);
   metric(m, "visibility", visibility, `Visibility ${visibility}`);
   renderAlerts(w.alerts, selected);
-  const hours = $("hours");
-  hours.replaceChildren();
-  const all = w.days
-    .flatMap((d) => d.hours)
-    .filter((h) => h.epoch == null || h.epoch * 1000 >= Date.now() - 3600000)
-    .slice(0, hourlyProfile?.count ?? 24);
-  all.forEach((h) => {
-    const card = element("div", null, "hour");
-    const condition = element("span", icon(h.icon));
-    condition.setAttribute("aria-label", (h.icon || "Weather").replaceAll("-", " "));
-    const precipitation = element("small", `💧 ${display(h.precipitation_probability, "%")}`);
-    precipitation.setAttribute("aria-label", `Precipitation probability ${display(h.precipitation_probability, "%")}`);
-    const fields = {
-      time: element("span", formatWallTime(h.time, true), "hour-time"),
-      icon: condition,
-      temperature: element("strong", display(h.temperature, "°")),
-      precipitation_probability: precipitation,
-    };
-    card.append(...(hourlyProfile?.fields ?? Object.keys(fields)).map(field => fields[field]));
-    hours.append(card);
-  });
-  const list = $("days");
-  list.replaceChildren();
-  const temps = days.flatMap((d) => [d.low, d.high]).filter(Number.isFinite),
-    lo = Math.min(...temps),
-    hi = Math.max(...temps),
-    span = hi - lo || 1;
-  const show = field => !dailyProfile || dailyProfile.fields.includes(field);
-  days.forEach((d, i) => {
-    const row = element("div", null, "day");
-    const date = new Date(`${d.date}T12:00:00`),
-      range = element(
-        "span",
-        null,
-        "range",
-        [["low", "Low"], ["high", "high"]].filter(([field]) => show(field))
-          .map(([field, label]) => `${label} ${display(d[field], "°")}`).join(", "),
-      );
-    range.append(
-      element("span", show("low") ? display(d.low, "°") : ""),
-      element("span", null, "range-track"),
-      element("span", show("high") ? display(d.high, "°") : ""),
-    );
-    const bar = element("span", null, "range-bar");
-    if (show("low") && show("high") && Number.isFinite(d.low) && Number.isFinite(d.high)) {
-      bar.style.marginLeft = `${Math.max(0, ((d.low - lo) / span) * 100)}%`;
-      bar.style.width = `${Math.max(3, ((d.high - d.low) / span) * 100)}%`;
-      range.children[1].append(bar);
-    }
-    row.append(
-      element(
-        "span",
-        i === 0
-          ? "Today"
-          : date.toLocaleDateString("en-US", { weekday: "short" }),
-      ),
-      element("span", icon(d.icon), null, d.icon || "Weather"),
-      element(
-        "span",
-        `💧${display(d.precipitation_probability, "%")}`,
-        null,
-        "Precipitation probability",
-      ),
-      range,
-    );
-    ["date", "icon", "precipitation_probability"].forEach((field, index) => {
-      if (show(field)) return;
-      row.children[index].replaceChildren();
-      row.children[index].removeAttribute("title");
-    });
-    range.hidden = !show("low") && !show("high");
-    list.append(row);
-  });
-  renderChart(w.days.slice(0, chartProfile?.count ?? 10), config.units, chartProfile?.fields);
+  renderForecastViews(days);
   document.querySelector("footer").hidden = false;
 }
 function windDirection(degrees) {

@@ -93,7 +93,7 @@
               >
               <span data-layout-title>24-Hour Forecast</span>
             </h3>
-            <div id="hours" class="hours"></div>
+            <div id="hours" class="hours" data-forecast-content></div>
           </section>
           <div class="bottom">
             <section class="panel" data-layout-panel="daily-forecast">
@@ -103,7 +103,7 @@
                 >
                 <span data-layout-title>10-Day Forecast</span>
               </h3>
-              <div id="days"></div>
+              <div id="days" class="forecast-bars" data-forecast-content></div>
             </section>
             <section class="panel" data-layout-panel="temperature-precipitation">
               <div class="chart-heading">
@@ -113,7 +113,7 @@
                 </h3>
                 <small class="chart-legend"><span data-chart-series="high"><span class="legend-high">●</span> High</span> <span data-chart-series="low"><span class="legend-low">●</span> Low</span></small>
               </div>
-              <div id="chart" class="chart"></div>
+              <div id="chart" class="chart" data-forecast-content></div>
             </section>
             <section class="panel sun-sky" data-layout-panel="sun-sky" aria-labelledby="sun-sky-title">
               <div class="sun-sky-heading"><h3 id="sun-sky-title"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg> <span data-layout-title>Sun &amp; Sky</span></h3></div>

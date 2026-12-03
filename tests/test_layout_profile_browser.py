@@ -42,6 +42,15 @@ def test_profile_picker_and_responsive_layout():
              "precipitation_probability": 15, "hours": hours} for day in range(14)]
     weather = {"weather": {"days": days, "current": {"temperature": 60}, "alerts": [], "timezone": "UTC"},
                "updated_at": 0, "stale": False}
+    chart_daily = deepcopy(default)
+    chart_daily["profile"] = "Daily as chart"
+    chart_daily["right"]["rows"][2]["columns"][0]["panel"]["presentation"] = "chart"
+    hourly_bars = deepcopy(default)
+    hourly_bars["profile"] = "Hourly bars and daily cards"
+    hourly_bars["right"]["rows"][1]["columns"][0]["panel"]["presentation"] = "horizontal-bars"
+    hourly_bars["right"]["rows"][2]["columns"][0]["panel"]["presentation"] = "cards"
+    new_panel = hourly_bars["right"]["rows"][2]["columns"][1]["panel"]
+    new_panel.update(id="hourly-chart", dataset="hourly-24", fields=["time", "temperature"])
     options = {"profiles": [alternate, default]}
 
     def serve(route):
@@ -132,6 +141,28 @@ def test_profile_picker_and_responsive_layout():
         picker = open_settings()
         expect(status).to_have_text("Using: Expanded")
         expect(picker).to_have_value("")
+        options["profiles"] = [default, chart_daily, hourly_bars]
+        page.reload()
+        picker = open_settings()
+        daily = page.locator('[data-layout-panel="daily-forecast"]')
+        hourly = page.locator('[data-layout-panel="hourly-forecast"]')
+        expect(daily.locator(".day .range-bar")).to_have_count(10)
+        expect(hourly.locator(".hour")).to_have_count(24)
+        picker.select_option("Daily as chart")
+        expect(daily.locator(".chart-hit")).to_have_count(10)
+        expect(daily.locator(".day")).to_have_count(0)
+        expect(hourly.locator(".hour")).to_have_count(24)
+        picker.select_option("Hourly bars and daily cards")
+        expect(hourly.locator(".day .range-bar")).to_have_count(24)
+        expect(daily.locator(".hour")).to_have_count(10)
+        hourly_chart = page.locator('[data-layout-panel="hourly-chart"]')
+        expect(hourly_chart.locator(".chart-hit")).to_have_count(24)
+        expect(hourly_chart.locator("polyline")).to_have_count(1)
+        picker.select_option("")
+        expect(daily.locator(".day .range-bar")).to_have_count(10)
+        expect(hourly.locator(".hour")).to_have_count(24)
+        expect(hourly_chart).to_have_count(0)
+
         options["profiles"] = []
         page.reload()
         picker = open_settings()

@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import sys
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
@@ -13,13 +14,8 @@ FIELDS = {
     "hourly": {"time", "icon", "temperature", "precipitation_probability"},
     "daily": {"date", "icon", "low", "high", "precipitation_probability"},
 }
-PANELS = {
-    "current-conditions": None,
-    "sun-sky": None,
-    "hourly-forecast": ("hourly", "cards"),
-    "daily-forecast": ("daily", "horizontal-bars"),
-    "temperature-precipitation": ("daily", "chart"),
-}
+DEDICATED_PANELS = {"current-conditions", "sun-sky"}
+PRESENTATIONS = {"cards", "horizontal-bars", "chart"}
 
 
 def require(condition, message):
@@ -49,13 +45,11 @@ def validate_size(item):
 def validate_panel(panel, datasets):
     panel_id = named(panel, "id")
     named(panel, "title")
-    require(panel_id in PANELS, f"unknown panel {panel_id!r}")
-    renderer = PANELS[panel_id]
-    if renderer is not None:
-        interval, presentation = renderer
+    if panel_id not in DEDICATED_PANELS:
         dataset = datasets.get(named(panel, "dataset"))
-        require(dataset is not None and dataset["interval"] == interval, f"invalid dataset for {panel_id!r}")
-        require(panel.get("presentation") == presentation, f"invalid presentation for {panel_id!r}")
+        require(dataset is not None, f"unknown dataset for {panel_id!r}")
+        interval = dataset["interval"]
+        require(panel.get("presentation") in PRESENTATIONS, f"invalid presentation for {panel_id!r}")
         fields = panel.get("fields")
         require(
             isinstance(fields, list) and bool(fields)
@@ -129,11 +123,25 @@ def invalid_constant(value):
     raise ValueError(f"invalid JSON constant {value}")
 
 
+def finite_number(parse):
+    def parse_number(value):
+        number = parse(value)
+        require(abs(number) <= sys.float_info.max, f"number outside finite range: {value!r}")
+        return number
+
+    return parse_number
+
+
 def read_profile(path):
     source = path.read_text(encoding="utf-8-sig")
     source = JSONC_TOKEN.sub(lambda match: match[0] if match[0].startswith('"') else " ", source)
     source = TRAILING_COMMA.sub(lambda match: match[0] if match[0].startswith('"') else "", source)
-    return validate_profile(json.loads(source, parse_constant=invalid_constant))
+    profile = json.loads(
+        source, parse_constant=invalid_constant, parse_float=finite_number(float), parse_int=finite_number(int),
+    )
+    # Reject text that cannot be sent as UTF-8, including lone surrogate escapes.
+    json.dumps(profile, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return validate_profile(profile)
 
 
 def discover_profiles(directory: Path) -> list[dict]:

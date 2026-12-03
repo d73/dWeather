@@ -222,8 +222,8 @@ main {
 }
 .bottom > .panel { margin-bottom:0; }
 .bottom > .panel:first-child, .layout-profile-row > [data-layout-panel="daily-forecast"] { display:flex; flex-direction:column; }
-#days { display:flex; flex-direction:column; justify-content:space-between; flex:1 0 auto; padding-bottom:24px; }
-#days .day { flex-shrink:0; }
+:is(.forecast-bars, #days:not([data-forecast-content])) { display:flex; flex-direction:column; justify-content:space-between; flex:1 0 auto; padding-bottom:24px; }
+:is(.forecast-bars, #days:not([data-forecast-content])) .day { flex-shrink:0; }
 .day {
   display: grid;
   grid-template-columns: 52px 32px 48px 1fr 45px;
@@ -398,6 +398,10 @@ fieldset {
   gap: 8px;
   min-width: 0;
 }
+.forecast-hourly-bar { grid-template-columns: max-content auto max-content minmax(45px, 1fr); }
+.forecast-hourly-bar .range-track { display:flex; }
+.forecast-hourly-bar .range-bar { align-self:center; }
+
 .range-track {
   flex: 1;
   min-width: 35px;

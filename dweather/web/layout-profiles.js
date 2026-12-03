@@ -11,7 +11,9 @@ window.dweatherLayouts = (() => {
   const bottom = dashboard.querySelector(".bottom");
   const panels = new Map([...dashboard.querySelectorAll("[data-layout-panel]")].map(marker => {
     const node = marker.closest(".panel");
-    return [marker.dataset.layoutPanel, { node, title: node.querySelector("[data-layout-title]") }];
+    return [marker.dataset.layoutPanel, {
+      node, title: node.querySelector("[data-layout-title]"), content: node.querySelector("[data-forecast-content]"),
+    }];
   }));
   for (const panel of panels.values()) panel.text = panel.title.textContent;
   const rowsHost = document.createElement("div");
@@ -25,7 +27,25 @@ window.dweatherLayouts = (() => {
     ["hourly-forecast"],
     ["daily-forecast", "temperature-precipitation", "sun-sky"],
   ];
-  let profiles = [], active = null, settings = new Map(), redraw;
+  const defaults = [
+    ["hourly-forecast", { interval: "hourly", count: 24, presentation: "cards",
+      fields: ["time", "icon", "temperature", "precipitation_probability"] }],
+    ["daily-forecast", { interval: "daily", count: 10, presentation: "horizontal-bars",
+      fields: ["date", "icon", "low", "high", "precipitation_probability"] }],
+    ["temperature-precipitation", { interval: "daily", count: 10, presentation: "chart",
+      fields: ["date", "high", "low", "precipitation_probability"] }],
+  ].map(([id, settings]) => ({ ...settings, target: panels.get(id).content }));
+  let profiles = [], active = null, forecastViews = defaults, redraw;
+
+  function createForecastPanel(id) {
+    const node = document.createElement("section");
+    node.className = "panel";
+    node.dataset.layoutPanel = id;
+    const title = document.createElement("h3");
+    const content = document.createElement("div");
+    node.append(title, content);
+    return { node, title, content };
+  }
 
   function size(track, fallback = "1fr") {
     if (track.default_size_px != null) return track.default_size_px + "px";
@@ -100,6 +120,19 @@ window.dweatherLayouts = (() => {
     }
     rowsHost.replaceChildren();
     bottom.hidden = !legacy;
+    const views = new Map(panels);
+    forecastViews = profile ? [] : defaults;
+    for (const row of profile?.right.rows || []) {
+      for (const { panel } of row.columns) {
+        const view = views.get(panel.id) || createForecastPanel(panel.id);
+        views.set(panel.id, view);
+        view.title.textContent = panel.title;
+        if (!view.content) continue;
+        const { interval, count } = profile.datasets[panel.dataset];
+        forecastViews.push({ interval, count, presentation: panel.presentation,
+          fields: panel.fields, target: view.content });
+      }
+    }
     if (legacy) {
       for (const [id] of builtInGroups.slice(0, 2)) dashboard.insertBefore(panels.get(id).node, bottom);
       for (const id of builtInGroups[2]) {
@@ -110,20 +143,13 @@ window.dweatherLayouts = (() => {
       for (const row of profile.right.rows) {
         const node = document.createElement("div");
         node.className = "layout-profile-row";
-        for (const { panel } of row.columns) node.append(panels.get(panel.id).node);
+        for (const { panel } of row.columns) node.append(views.get(panel.id).node);
         rowsHost.append(node);
       }
     }
     const sidebarName = profile?.left.title;
     if (sidebarName) sidebar.setAttribute("aria-label", sidebarName);
     else sidebar.removeAttribute("aria-label");
-    settings = new Map();
-    for (const row of profile?.right.rows || []) {
-      for (const { panel } of row.columns) {
-        panels.get(panel.id).title.textContent = panel.title;
-        settings.set(panel.id, { ...panel, count: profile.datasets[panel.dataset]?.count });
-      }
-    }
     reflow();
   }
 
@@ -162,6 +188,6 @@ window.dweatherLayouts = (() => {
       try { saved = localStorage.getItem(key); } catch { /* Resolve Automatic. */ }
       apply(saved);
     },
-    panel(id) { return settings.get(id); },
+    forecastViews() { return forecastViews; },
   };
 })();
