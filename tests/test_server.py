@@ -188,7 +188,9 @@ class ServerTests(unittest.TestCase):
         })
         self.assertFalse(readings.json()["readings"][second.id]["stale"])
         initial = bootstrap.json()
-        self.assertEqual(set(initial), {"config", "token", "dismissals", "paths", "readings", "weather"})
+        self.assertEqual(set(initial), {
+            "config", "token", "dismissals", "paths", "readings", "weather", "layout_profiles",
+        })
         self.assertEqual(initial["token"], server.session_token)
         self.assertEqual(initial["config"]["selected_city"], second.id)
         self.assertEqual(initial["readings"], readings.json()["readings"])

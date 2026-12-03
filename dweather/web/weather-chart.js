@@ -1,6 +1,10 @@
 /* Render the weather chart and its accessible readouts. */
-function renderChart(days, units) {
+function renderChart(days, units, fields = ["date", "high", "low", "precipitation_probability"]) {
   const container = $("chart");
+  const has = field => fields.includes(field);
+  const series = [["high", "var(--chart-high)"], ["low", "var(--chart-low)"]].filter(([key]) => has(key));
+  const legend = container.parentElement.querySelector(".chart-legend");
+  for (const key of ["high", "low"]) legend.querySelector(`[data-chart-series="${key}"]`).hidden = !has(key);
   container.replaceChildren();
   if (!days.length) return;
   const ns = "http://www.w3.org/2000/svg",
@@ -9,9 +13,9 @@ function renderChart(days, units) {
   svg.setAttribute("role", "group");
   svg.setAttribute(
     "aria-label",
-    "Ten day high and low temperatures with precipitation probability",
+    `${days.length}-day forecast chart`,
   );
-  const vals = days.flatMap((d) => [d.high, d.low]).filter(Number.isFinite),
+  const vals = days.flatMap(d => series.map(([key]) => d[key])).filter(Number.isFinite),
     low = vals.length ? Math.min(...vals) : 0,
     high = vals.length ? Math.max(...vals) : 1;
   // Four evenly spaced, rounded ticks must cover all temperatures, including negatives.
@@ -35,8 +39,8 @@ function renderChart(days, units) {
   unit.setAttribute("font-size", "10");
   unit.setAttribute("class", "chart-temperature-unit");
   unit.textContent = units === "metric" ? "°C" : "°F";
-  svg.append(unit);
-  for (let i = 3; i >= 0; i--) {
+  if (series.length) svg.append(unit);
+  for (let i = 3; series.length && i >= 0; i--) {
     const value = min + i * step,
       grid = document.createElementNS(ns, "line"),
       label = document.createElementNS(ns, "text");
@@ -64,7 +68,7 @@ function renderChart(days, units) {
   baseline.setAttribute("y2", "200");
   baseline.setAttribute("stroke", "currentColor");
   baseline.setAttribute("stroke-opacity", "0.25");
-  svg.append(baseline);
+  if (has("precipitation_probability")) svg.append(baseline);
   const rain = document.createElementNS(ns, "g"),
     drop = document.createElementNS(ns, "path");
   rain.setAttribute("role", "img");
@@ -75,11 +79,8 @@ function renderChart(days, units) {
   drop.setAttribute("d", "M 18 171 C 16 175 12 179 12 182 A 6 6 0 0 0 24 182 C 24 179 20 175 18 171 Z");
   drop.setAttribute("fill", "#3b82f6");
   rain.append(drop);
-  svg.append(rain);
-  for (const [key, color] of [
-    ["high", "var(--chart-high)"],
-    ["low", "var(--chart-low)"],
-  ]) {
+  if (has("precipitation_probability")) svg.append(rain);
+  for (const [key, color] of series) {
     const line = document.createElementNS(ns, "polyline");
     line.setAttribute(
       "points",
@@ -123,7 +124,7 @@ function renderChart(days, units) {
     const probability = Number.isFinite(d.precipitation_probability) ? d.precipitation_probability : 0;
     const color = probability >= 75 ? "#1d4ed8" : probability >= 50 ? "#3b82f6" : probability >= 20 ? "#60a5fa" : "#93c5fd";
     bar.setAttribute("fill", color);
-    svg.append(bar);
+    if (has("precipitation_probability")) svg.append(bar);
     const day = new Date(`${d.date}T12:00:00`).toLocaleDateString("en-US", {
         weekday: "short",
       }),
@@ -134,9 +135,12 @@ function renderChart(days, units) {
     label.setAttribute("fill", "currentColor");
     label.setAttribute("font-size", "10");
     label.textContent = day;
-    svg.append(label);
+    if (has("date")) svg.append(label);
     const hit = document.createElementNS(ns, "rect"),
-      tipText = `${day}: high ${display(d.high, "°")}, low ${display(d.low, "°")}, precipitation ${display(d.precipitation_probability, "%")}`;
+      tipText = [has("date") ? day : `Day ${i + 1}`,
+        ...series.map(([key]) => `${key} ${display(d[key], "°")}`),
+        ...(has("precipitation_probability") ? [`precipitation ${display(d.precipitation_probability, "%")}`] : []),
+      ].join(", ");
     const hitLeft = Math.max(44, x(i) - 18);
     hit.setAttribute("x", hitLeft);
     hit.setAttribute("y", "0");

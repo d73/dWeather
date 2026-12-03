@@ -221,7 +221,7 @@ main {
   gap: 14px;
 }
 .bottom > .panel { margin-bottom:0; }
-.bottom > .panel:first-child { display:flex; flex-direction:column; }
+.bottom > .panel:first-child, .layout-profile-row > [data-layout-panel="daily-forecast"] { display:flex; flex-direction:column; }
 #days { display:flex; flex-direction:column; justify-content:space-between; flex:1 0 auto; padding-bottom:24px; }
 #days .day { flex-shrink:0; }
 .day {
@@ -352,7 +352,8 @@ fieldset {
   .bottom {
     grid-template-columns: 1fr 1fr;
   }
-  .bottom > :last-child {
+  .bottom > :last-child,
+  .bottom > [data-layout-panel="sun-sky"] {
     grid-column: span 2;
   }
 }
@@ -377,7 +378,8 @@ fieldset {
   .bottom {
     grid-template-columns: 1fr;
   }
-  .bottom > :last-child {
+  .bottom > :last-child,
+  .bottom > [data-layout-panel="sun-sky"] {
     grid-column: auto;
   }
   .metrics {
@@ -574,10 +576,10 @@ dialog fieldset label {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.chart-legend span {
+.chart-legend > span {
   margin-left: 8px;
 }
-.chart-legend span:first-child {
+.chart-legend > span:first-child {
   margin-left: 0;
 }
 .legend-high {
@@ -767,7 +769,7 @@ body.light.weather-page {
 .settings-card h3 { color: var(--text); font-size: 17px; margin: 0 0 12px; }
 .settings-dialog .segment-row { display: block; border: 0; padding: 0; margin: 0; min-width: 0; }
 .settings-dialog .segment-row legend { font-size: 12px; padding: 0; }
-#clock-format-preview { display: block; text-align: right; color: var(--muted); margin-top: 4px; }
+.clock-format-preview { display: block; text-align: right; color: var(--muted); margin-top: 4px; }
 .segments { display: flex; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 2px; }
 .settings-dialog .segments label { flex: 1; position: relative; margin: 0; text-align: center; }
 .settings-dialog .segments input { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; }
@@ -781,6 +783,30 @@ body.light.weather-page {
 .number-unit > span { position: absolute; right: 9px; color: var(--muted); pointer-events: none; font-size: 12px; }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; min-width: 0; }
 .settings-row .row-label { flex: 1 1 110px; min-width: 0; font-size: 12px; }
+
+.layout-profile-control { position:relative; display:grid; min-width:0; justify-items:end; gap:4px; overflow-wrap:anywhere; }
+.layout-profile-control select { max-width:100%; color:inherit; background:var(--panel); font:inherit; }
+.layout-profile-control select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.layout-profile-icon { width:1em; height:1em; vertical-align:middle; fill:none; stroke:currentColor; stroke-width:2; }
+.layout-profile-rows { display:none; }
+.profile-layout .layout-profile-rows { display:grid; gap:14px; }
+.layout-profile-row { display:grid; gap:14px; }
+.layout-profile-row > .panel { min-width:0; min-height:0; margin:0; }
+.layout-profile-row > .panel.user-height { height:auto !important; }
+.profile-layout > .panel-resize-handle { display:none; }
+
+.layout.profile-sidebar:not(.profile-sidebar-stacked) {
+  display:grid;
+  grid-template-columns:var(--profile-sidebar-width) minmax(0, 1fr);
+}
+.profile-sidebar-stacked { display:block; }
+.layout.profile-sidebar:not(.profile-sidebar-stacked):not(.profile-fixed-sidebar) .sidebar-resize { display:block; }
+.profile-sidebar-stacked .sidebar-resize, .profile-fixed-sidebar .sidebar-resize { display:none; }
+
+@media (max-width:600px) {
+  .layout-profile-control { justify-items:stretch; }
+}
+
 .settings-row .row-label small { display: block; color: var(--muted); }
 .settings-card .settings-row, .settings-card .field, .settings-card .switch-row { border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent); }
 .settings-card .field, .settings-card .switch-row { padding-bottom: 9px; margin-bottom: 9px; }

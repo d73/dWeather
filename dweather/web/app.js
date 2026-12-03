@@ -952,7 +952,10 @@ function renderWeather(result) {
   window.sunSky.render(result.weather, config.units, Boolean(result.stale), result.updated_at);
   const w = result.weather,
     c = w.current,
-    days = w.days.slice(0, 10),
+    hourlyProfile = window.dweatherLayouts.panel("hourly-forecast"),
+    dailyProfile = window.dweatherLayouts.panel("daily-forecast"),
+    chartProfile = window.dweatherLayouts.panel("temperature-precipitation"),
+    days = w.days.slice(0, dailyProfile?.count ?? 10),
     unit = config.units === "imperial" ? "°F" : "°C",
     speed = config.units === "imperial" ? "mph" : "km/h";
   applyArtwork(w.artwork);
@@ -994,22 +997,23 @@ function renderWeather(result) {
   renderAlerts(w.alerts, selected);
   const hours = $("hours");
   hours.replaceChildren();
-  const all = days
+  const all = w.days
     .flatMap((d) => d.hours)
     .filter((h) => h.epoch == null || h.epoch * 1000 >= Date.now() - 3600000)
-    .slice(0, 24);
+    .slice(0, hourlyProfile?.count ?? 24);
   all.forEach((h) => {
     const card = element("div", null, "hour");
     const condition = element("span", icon(h.icon));
     condition.setAttribute("aria-label", (h.icon || "Weather").replaceAll("-", " "));
     const precipitation = element("small", `💧 ${display(h.precipitation_probability, "%")}`);
     precipitation.setAttribute("aria-label", `Precipitation probability ${display(h.precipitation_probability, "%")}`);
-    card.append(
-      element("span", formatWallTime(h.time, true), "hour-time"),
-      condition,
-      element("strong", display(h.temperature, "°")),
-      precipitation,
-    );
+    const fields = {
+      time: element("span", formatWallTime(h.time, true), "hour-time"),
+      icon: condition,
+      temperature: element("strong", display(h.temperature, "°")),
+      precipitation_probability: precipitation,
+    };
+    card.append(...(hourlyProfile?.fields ?? Object.keys(fields)).map(field => fields[field]));
     hours.append(card);
   });
   const list = $("days");
@@ -1018,6 +1022,7 @@ function renderWeather(result) {
     lo = Math.min(...temps),
     hi = Math.max(...temps),
     span = hi - lo || 1;
+  const show = field => !dailyProfile || dailyProfile.fields.includes(field);
   days.forEach((d, i) => {
     const row = element("div", null, "day");
     const date = new Date(`${d.date}T12:00:00`),
@@ -1025,15 +1030,16 @@ function renderWeather(result) {
         "span",
         null,
         "range",
-        `Low ${display(d.low, "°")}, high ${display(d.high, "°")}`,
+        [["low", "Low"], ["high", "high"]].filter(([field]) => show(field))
+          .map(([field, label]) => `${label} ${display(d[field], "°")}`).join(", "),
       );
     range.append(
-      element("span", display(d.low, "°")),
+      element("span", show("low") ? display(d.low, "°") : ""),
       element("span", null, "range-track"),
-      element("span", display(d.high, "°")),
+      element("span", show("high") ? display(d.high, "°") : ""),
     );
     const bar = element("span", null, "range-bar");
-    if (Number.isFinite(d.low) && Number.isFinite(d.high)) {
+    if (show("low") && show("high") && Number.isFinite(d.low) && Number.isFinite(d.high)) {
       bar.style.marginLeft = `${Math.max(0, ((d.low - lo) / span) * 100)}%`;
       bar.style.width = `${Math.max(3, ((d.high - d.low) / span) * 100)}%`;
       range.children[1].append(bar);
@@ -1054,9 +1060,15 @@ function renderWeather(result) {
       ),
       range,
     );
+    ["date", "icon", "precipitation_probability"].forEach((field, index) => {
+      if (show(field)) return;
+      row.children[index].replaceChildren();
+      row.children[index].removeAttribute("title");
+    });
+    range.hidden = !show("low") && !show("high");
     list.append(row);
   });
-  renderChart(days, config.units);
+  renderChart(w.days.slice(0, chartProfile?.count ?? 10), config.units, chartProfile?.fields);
   document.querySelector("footer").hidden = false;
 }
 function windDirection(degrees) {
@@ -1749,6 +1761,9 @@ window.addEventListener("resize", repositionTip);
 async function initialize() {
   try {
     const initial = await api("/api/bootstrap");
+    window.dweatherLayouts.init(initial.layout_profiles, () => {
+      if (lastWeatherResult && lastWeatherCity === selected) renderWeather(lastWeatherResult);
+    });
     sessionToken = initial.token || "";
     window.dweatherUsage.connect(sessionToken);
     serverSupportsSession = !!initial.token;

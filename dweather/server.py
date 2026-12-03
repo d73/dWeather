@@ -35,6 +35,7 @@ from dweather.dismissals import read_dismissals, update_dismissals
 from dweather.errors import error_message, error_response
 from dweather.fsutil import atomic_write, file_stamp
 from dweather.geo import city_from_candidate, guess_city, host_country, resolve_city, search_cities
+from dweather.layout_profiles import discover_profiles
 from dweather.models import City, WeatherData
 from dweather.network import lan_addresses, trusted_address
 from dweather.paths import (
@@ -989,6 +990,7 @@ def bootstrap():
         "paths": {"dismissals": str((ROOT / "dismissals.json").resolve())},
         "readings": readings_by_city,
         "weather": cached_weather,
+        "layout_profiles": discover_profiles(PROJECT_ROOT / "layouts"),
     }
 
 
