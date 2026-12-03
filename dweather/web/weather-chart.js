@@ -63,23 +63,24 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
     min = Math.floor(low / step) * step;
   }
   const span = 3 * step;
-  const left = fitted ? 52 : 48;
+  const left = fitted ? 56 : 48;
+  const tickX = fitted ? 42 : 38;
+  const axisLeft = fitted ? 48 : 44;
   const right = width - (fitted ? 36 : 20);
   const axisRight = right + 8;
   const baselineY = height - 30;
   const rainHeight = fitted ? Math.min(30, height * 0.16) : 30;
-  const plotTop = 20;
+  const plotTop = fitted ? 27 : 20;
   const plotBottom = fitted ? baselineY - rainHeight - 10 : 135;
   const spacing = (right - left) / Math.max(1, readings.length - 1);
   const x = i => left + i * spacing;
   const y = value => plotBottom - ((value - min) * (plotBottom - plotTop)) / span;
   const hitRadius = Math.min(18, spacing / 2);
-  const rainWidth = Math.min(10, spacing * 0.75);
-  const labelStep = fitted ? Math.max(1, Math.ceil((has("icon") ? 86 : 60) / spacing)) :
-    hourly ? Math.ceil(readings.length / 10) : 1;
+  const rainWidth = Math.min(10, spacing * 0.8);
+  const timeLabels = [];
   const axisFontSize = fitted ? "14" : "10";
   const unit = document.createElementNS(ns, "text");
-  unit.setAttribute("x", "38");
+  unit.setAttribute("x", tickX);
   unit.setAttribute("y", fitted ? "13" : "11");
   unit.setAttribute("text-anchor", "end");
   unit.setAttribute("fill", "currentColor");
@@ -91,7 +92,7 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
     const value = min + i * step,
       grid = document.createElementNS(ns, "line"),
       label = document.createElementNS(ns, "text");
-    grid.setAttribute("x1", "44");
+    grid.setAttribute("x1", axisLeft);
     grid.setAttribute("x2", axisRight);
     grid.setAttribute("y1", String(y(value)));
     grid.setAttribute("y2", String(y(value)));
@@ -99,7 +100,7 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
     grid.setAttribute("stroke-opacity", "0.18");
     grid.setAttribute("stroke-dasharray", "3 3");
     svg.append(grid);
-    label.setAttribute("x", "38");
+    label.setAttribute("x", tickX);
     label.setAttribute("y", String(y(value) + (i === 3 ? 6 : 4)));
     label.setAttribute("text-anchor", "end");
     label.setAttribute("fill", "currentColor");
@@ -109,7 +110,7 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
     svg.append(label);
   }
   const baseline = document.createElementNS(ns, "line");
-  baseline.setAttribute("x1", "44");
+  baseline.setAttribute("x1", axisLeft);
   baseline.setAttribute("x2", axisRight);
   baseline.setAttribute("y1", baselineY);
   baseline.setAttribute("y2", baselineY);
@@ -163,7 +164,8 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
     bar.setAttribute("y", baselineY - barHeight);
     bar.setAttribute("width", rainWidth);
     bar.setAttribute("class", "chart-precipitation-bar");
-    bar.setAttribute("rx", "2");
+    // Keep the shoulders visible on narrow bars and on low, nonzero readings.
+    bar.setAttribute("rx", Math.min(2, rainWidth / 6, barHeight / 6));
     bar.setAttribute("height", barHeight);
     const probability = Number.isFinite(d.precipitation_probability) ? d.precipitation_probability : 0;
     const color = probability >= 75 ? "#1d4ed8" : probability >= 50 ? "#3b82f6" : probability >= 20 ? "#60a5fa" : "#93c5fd";
@@ -179,14 +181,18 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
     label.setAttribute("fill", "currentColor");
     label.setAttribute("font-size", axisFontSize);
     label.textContent = [has(dateField) ? date : "", has("icon") ? icon(d.icon) : ""].filter(Boolean).join(" ");
-    if (label.textContent && i % labelStep === 0) svg.append(label);
+    if (label.textContent) {
+      label.classList.add("chart-time-label");
+      svg.append(label);
+      timeLabels.push({ label, index: i });
+    }
     const hit = document.createElementNS(ns, "rect"),
       tipText = [has(dateField) ? date : `${hourly ? "Hour" : "Day"} ${i + 1}`,
         ...(has("icon") && d.icon ? [d.icon.replaceAll("-", " ")] : []),
         ...series.map(([key]) => `${key} ${display(d[key], "°")}`),
         ...(has("precipitation_probability") ? [`precipitation ${display(d.precipitation_probability, "%")}`] : []),
       ].join(", ");
-    const hitLeft = Math.max(44, x(i) - hitRadius);
+    const hitLeft = Math.max(axisLeft, x(i) - hitRadius);
     hit.setAttribute("x", hitLeft);
     hit.setAttribute("y", "0");
     hit.setAttribute("width", x(i) + hitRadius - hitLeft);
@@ -220,5 +226,13 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
     hits[next].focus();
   });
   target.replaceChildren(svg);
+  // Measure the rendered strings so clock format and emoji width both count.
+  const labelWidths = timeLabels.map(({ label }) => label.getComputedTextLength());
+  const widest = labelWidths.reduce((max, length) => Math.max(max, length), 0);
+  const labelStep = Math.max(1, Math.ceil((widest + 6) / spacing));
+  timeLabels.forEach(({ label, index }, position) => {
+    const halfWidth = labelWidths[position] / 2;
+    if (index % labelStep || x(index) - halfWidth < 4 || x(index) + halfWidth > width - 4) label.remove();
+  });
   if (focused != null) hits[current].focus({ preventScroll: fitted });
 }

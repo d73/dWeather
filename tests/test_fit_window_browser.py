@@ -67,12 +67,14 @@ def test_stacked_charts_fit_and_reflow():
     del omitted["display"]["fit_window"]
 
     city = City("Example City", 10, 20)
-    config = {**asdict(Config(home_city=city.id)), "cities": [{**asdict(city), "id": city.id}],
-              "api_key_set": False, "api_key_status": "missing"}
-    hours = [{"time": f"{hour:02d}:00:00", "temperature": 55 + hour, "precipitation_probability": hour * 4,
-              "icon": "partly-cloudy-day"} for hour in range(24)]
-    days = [{"date": str(date.today() + timedelta(days=day)), "high": 67 + day, "low": 50,
-             "precipitation_probability": day * 5, "hours": hours} for day in range(14)]
+    config = {**asdict(Config(home_city=city.id, clock_format="24h", theme="dark")),
+              "cities": [{**asdict(city), "id": city.id}], "api_key_set": False, "api_key_status": "missing"}
+    probabilities = [0, 4, 10, 50, 100, 5, 15, 25, 40, 2, 0, 0]
+    hours = [{"time": f"{hour:02d}:00:00", "temperature": 55 + hour,
+              "precipitation_probability": probabilities[hour % len(probabilities)],
+              "icon": "clear-night" if hour < 6 or hour > 20 else "partly-cloudy-day"} for hour in range(24)]
+    days = [{"date": str(date.today() + timedelta(days=day)), "high": 93 + day, "low": 75,
+             "precipitation_probability": probabilities[day % len(probabilities)], "hours": hours} for day in range(14)]
     current = {"temperature": 64, "conditions": "Partly cloudy", "humidity": 56, "dew_point": 48,
                "pressure": 1012, "wind_speed": 8, "cloud_cover": 35, "visibility": 9}
     weather = {"weather": {"days": days, "current": current, "alerts": [], "timezone": "UTC"},
@@ -122,9 +124,51 @@ def test_stacked_charts_fit_and_reflow():
         daily = page.locator('.chart svg[aria-label="14-day forecast chart"]')
         expect(hourly).to_be_visible()
         expect(daily).to_be_visible()
+
+        def check_chart_marks(chart, count, fitted):
+            marks = chart.evaluate("""svg => {
+                const bars = [...svg.querySelectorAll(".chart-precipitation-bar")].map(rect => ({
+                    x: rect.x.baseVal.value, width: rect.width.baseVal.value,
+                    height: rect.height.baseVal.value, radius: rect.rx.baseVal.value,
+                    bottom: rect.y.baseVal.value + rect.height.baseVal.value,
+                }));
+                const labels = [...svg.querySelectorAll(".chart-time-label")].map(label => {
+                    const box = label.getBBox();
+                    return {text: label.textContent, left: box.x, right: box.x + box.width};
+                });
+                const axis = [...svg.querySelectorAll(".chart-temperature-unit, .chart-temperature-tick")]
+                    .map(label => {
+                        const box = label.getBBox();
+                        return {left: box.x, top: box.y, bottom: box.y + box.height};
+                    });
+                return {bars, labels, axis};
+            }""")
+            bars, labels, axis = marks["bars"], marks["labels"], marks["axis"]
+            assert len(bars) == count
+            full_height = bars[4]["height"]
+            assert full_height > 0
+            for index, bar in enumerate(bars):
+                probability = probabilities[index % len(probabilities)]
+                assert bar["height"] == pytest.approx(full_height * (probability / 100), abs=0.001)
+                assert bar["bottom"] == pytest.approx(bars[0]["bottom"], abs=0.001)
+                assert bar["radius"] <= min(bar["height"], bar["width"]) / 6 + 0.001
+            assert all(left["x"] + left["width"] < right["x"] for left, right in zip(bars[:-1], bars[1:], strict=True))
+            assert len(labels) > 1
+            assert all(left["right"] + 3 < right["left"] for left, right in zip(labels[:-1], labels[1:], strict=True))
+            if count == 72:
+                assert all(re.match(r"\d{4}h .+", label["text"]) for label in labels)
+            if fitted:
+                assert all(label["left"] >= 0 for label in axis)
+                assert all(top["bottom"] <= bottom["top"] for top, bottom in zip(axis[:-1], axis[1:], strict=True))
+            return full_height
+
         for width, height in ((1280, 720), (1440, 900)):
+            old_viewport = page.viewport_size
+            old_view_box = hourly.get_attribute("viewBox")
             page.set_viewport_size({"width": width, "height": height})
             expect(shell).to_have_class(FITTED)
+            if old_viewport["width"] != width:
+                expect(hourly).not_to_have_attribute("viewBox", old_view_box)
             assert page.evaluate("""() => {
                 const page = document.documentElement;
                 return page.scrollHeight === page.clientHeight && page.scrollWidth === page.clientWidth;
@@ -143,6 +187,9 @@ def test_stacked_charts_fit_and_reflow():
                     svg.parentElement.scrollWidth === svg.parentElement.clientWidth
                 """)
                 assert chart.locator(".chart-temperature-tick").first.get_attribute("font-size") == "14"
+            hourly_scale = check_chart_marks(hourly, 72, fitted=True)
+            daily_scale = check_chart_marks(daily, 14, fitted=True)
+            assert hourly_scale == pytest.approx(daily_scale, abs=1.0)
 
         hourly.locator('[tabindex="0"]').focus()
         page.keyboard.press("End")
@@ -178,6 +225,9 @@ def test_stacked_charts_fit_and_reflow():
             expect(page.locator("footer a")).to_be_visible()
             page.wait_for_function("document.documentElement.scrollWidth === document.documentElement.clientWidth")
             expect(daily.locator(".chart-hit")).to_have_count(14)
+            expect(hourly).to_have_attribute("viewBox", "0 0 400 230")
+            expect(daily).to_have_attribute("viewBox", "0 0 400 230")
+            assert check_chart_marks(hourly, 72, fitted=False) == check_chart_marks(daily, 14, fitted=False)
 
         page.set_viewport_size({"width": 1280, "height": 720})
         expect(shell).to_have_class(FITTED)
