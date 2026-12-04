@@ -6,6 +6,7 @@ import threading
 import time
 from urllib.parse import urlencode
 
+from dweather.city_labels import STATES
 from dweather.models import City
 from dweather.visual_crossing import fetch_json, timeline
 
@@ -36,7 +37,11 @@ def _candidate(data: dict) -> tuple[int, City]:
 
 
 def search_cities(query: str, *, host_country: str | None = None, fetch=fetch_json) -> list[dict]:
-    data = fetch(GEOCODING_URL + "search?" + urlencode({"name": query, "count": 100, "language": "en"}))
+    place, *parts = (part.strip() for part in query.split(","))
+    if not place:
+        return []
+    qualifiers = {part.casefold() for part in parts if part}
+    data = fetch(GEOCODING_URL + "search?" + urlencode({"name": place, "count": 100, "language": "en"}))
     results = data.get("results", [])
     if not isinstance(results, list):
         raise ValueError("Unexpected location search response")
@@ -46,14 +51,18 @@ def search_cities(query: str, *, host_country: str | None = None, fetch=fetch_js
             identifier, city = _candidate(item)
         except (TypeError, KeyError, ValueError):
             continue
-        country = str(item.get("country") or "")
-        code = str(item.get("country_code") or "").upper()
-        is_us = code == "US" or country.casefold() in {"united states", "united states of america"}
-        state = str(item.get("admin1") or "")
-        name = str(item.get("name") or "")
+        country = str(item.get("country") or "").strip().casefold()
+        code = str(item.get("country_code") or "").strip().upper()
+        is_us = code == "US" or country in {"united states", "united states of america"}
+        if qualifiers:
+            regions = {str(item.get(f"admin{level}") or "").strip().casefold() for level in range(1, 5)}
+            if is_us:
+                state = str(item.get("admin1") or "").strip().casefold()
+                regions.add(STATES.get(state, "").casefold())
+            if not qualifiers <= regions | {country, code.casefold()}:
+                continue
         local = bool(host_country) and (code == host_country or (host_country == "US" and is_us))
-        key = (0 if local else 1, state.casefold() if local and is_us else country.casefold(), name.casefold())
-        candidates.append((key, {"id": identifier, "name": city.name}))
+        candidates.append((not local, {"id": identifier, "name": city.name}))
     return [candidate for _, candidate in sorted(candidates, key=lambda item: item[0])]
 
 
