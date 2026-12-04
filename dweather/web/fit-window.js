@@ -10,11 +10,17 @@ window.dweatherFit = (() => {
   let roots = [], frame = 0, sized = [];
 
   function clearSizes() {
-    for (const element of sized) {
-      element.style.removeProperty("--fit-chart-height");
-      element.style.removeProperty("--fit-row-tracks");
+    for (const [style, property, value, priority] of sized) {
+      if (value) style.setProperty(property, value, priority);
+      else style.removeProperty(property);
     }
     sized = [];
+  }
+
+  function setSize(element, property, value) {
+    const style = element.style;
+    sized.push([style, property, style.getPropertyValue(property), style.getPropertyPriority(property)]);
+    style.setProperty(property, value);
   }
 
   function measure(branch) {
@@ -66,8 +72,7 @@ window.dweatherFit = (() => {
     if (!branch.chart) return;
     if (!branch.grid) {
       const chartHeight = branch.chart.getBoundingClientRect().height + Math.max(0, height - branch.height);
-      branch.chart.style.setProperty("--fit-chart-height", Math.floor(chartHeight) + "px");
-      sized.push(branch.chart);
+      setSize(branch.chart, "height", Math.floor(chartHeight) + "px");
       return;
     }
     const space = height - branch.overhead;
@@ -77,8 +82,7 @@ window.dweatherFit = (() => {
     }
     const gap = parseFloat(getComputedStyle(branch.grid).rowGap) * (branch.children.length - 1);
     const heights = rowHeights(branch.children, space - gap);
-    branch.grid.style.setProperty("--fit-row-tracks", heights.map(value => value + "px").join(" "));
-    sized.push(branch.grid);
+    setSize(branch.grid, "grid-template-rows", heights.map(value => value + "px").join(" "));
     branch.children.forEach((child, index) => allocate(child, heights[index]));
   }
 

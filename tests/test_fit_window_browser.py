@@ -276,6 +276,61 @@ def test_stacked_charts_fit_and_reflow(tmp_path):
                 return document.querySelector(".window-fit") && page.scrollHeight === page.clientHeight &&
                     document.querySelector("footer").getBoundingClientRect().bottom <= visualViewport.height;
             }""")
+        chrome_settings.locator("#zoomLevel").select_option(label="125%")
+        page.bring_to_front()
+        page.set_viewport_size({"width": 2013, "height": 1235})
+        page.wait_for_function("() => devicePixelRatio === 1.25 && innerWidth === 1610 && innerHeight === 988")
+        expect(shell).to_have_class(FITTED)
+        # Model the affected tab's resolved CSS while preserving the values written by the fit pass.
+        stale_consumers = page.add_style_tag(content="""
+            #dashboard:has(.layout-profile-stack[style*="--fit-row-tracks:"],
+                           .layout-profile-stack[style*="grid-template-rows:"])
+                .layout-profile-stack .layout-profile-stack { grid-template-rows: 124px 782px; }
+            #dashboard:has(.layout-profile-stack[style*="--fit-row-tracks:"],
+                           .layout-profile-stack[style*="grid-template-rows:"])
+                .chart:has(svg) { height: 136px; }
+        """)
+        page.locator("#updated").evaluate("""updated => {
+            updated.textContent += " ";
+            return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }""")
+        expect(shell).to_have_class(FITTED)
+        assert page.evaluate("document.scrollingElement.scrollHeight") == 988
+        inner_stack = page.locator(".layout-profile-stack").last
+        assert inner_stack.evaluate("e => e.style.gridTemplateRows === getComputedStyle(e).gridTemplateRows")
+        for chart in (hourly, daily):
+            assert chart.evaluate("svg => svg.clientHeight > 136 && "
+                                  "svg.clientHeight === parseInt(svg.parentElement.style.height, 10)")
+        stale_consumers.evaluate("node => node.remove()")
+
+        page.set_viewport_size({"width": 2013, "height": 750})
+        expect(page.locator(".window-fit")).to_have_count(0)
+        hourly_container = page.locator("#hours")
+        inner_stack.evaluate("e => e.style.setProperty('grid-template-rows', 'none', 'important')")
+        hourly_container.evaluate("e => e.style.setProperty('height', '136px', 'important')")
+        page.set_viewport_size({"width": 2013, "height": 1235})
+        expect(shell).to_have_class(FITTED)
+        assert hourly_container.evaluate("e => e.clientHeight > 136")
+
+        page.locator("#updated").evaluate("""updated => {
+            const overflow = document.createElement("div");
+            overflow.id = "test-out-of-flow-overflow";
+            overflow.style.cssText = "position:absolute;top:1300px;width:1px;height:1px";
+            document.body.append(overflow);
+            updated.textContent += " ";
+        }""")
+        expect(page.locator(".window-fit")).to_have_count(0)
+        assert page.evaluate("document.scrollingElement.scrollHeight") >= 1300
+        assert inner_stack.evaluate("""e => [
+            e.style.getPropertyValue("grid-template-rows"), e.style.getPropertyPriority("grid-template-rows")
+        ]""") == ["none", "important"]
+        assert hourly_container.evaluate("""e => [
+            e.style.getPropertyValue("height"), e.style.getPropertyPriority("height")
+        ]""") == ["136px", "important"]
+
+        inner_stack.evaluate("e => e.style.removeProperty('grid-template-rows')")
+        hourly_container.evaluate("e => e.style.removeProperty('height')")
+        page.locator("#test-out-of-flow-overflow").evaluate("e => e.remove()")
         chrome_settings.locator("#zoomLevel").select_option(label="100%")
         chrome_settings.close()
         page.bring_to_front()

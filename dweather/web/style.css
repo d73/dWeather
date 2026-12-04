@@ -905,9 +905,8 @@ body.light .hero:not(.weather-art) .hero-low { color: #006a94; }
 }
 
 /* Intrinsic chart floors are used during measurement and when allocating fitted rows. */
-.window-fit .layout-profile-stack { grid-template-rows:var(--fit-row-tracks, none); }
 .window-fit .layout-profile-stack, .window-fit .layout-profile-row { align-items:start; }
-.window-fit .chart:has(svg) { height:var(--fit-chart-height, 136px); }
+.window-fit .chart:has(svg) { height:136px; }
 .window-fit .chart svg { display:block; min-width:0; height:100%; }
 .window-fit .chart-hit:focus-visible { fill:color-mix(in srgb, var(--accent) 12%, transparent); }
 .window-fit-profile #city-sidebar { overflow:auto; }
