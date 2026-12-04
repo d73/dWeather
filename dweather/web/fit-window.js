@@ -84,9 +84,12 @@ window.dweatherFit = (() => {
 
   function fit() {
     frame = 0;
+    const page = document.scrollingElement;
+    const scrollTop = page.scrollTop;
+    const scrollLeft = page.scrollLeft;
+    const footerBottom = () => footer.getBoundingClientRect().bottom + page.scrollTop;
     clearSizes();
-    const page = document.documentElement;
-    const height = Math.floor(viewport?.height ?? window.innerHeight);
+    const height = viewport?.height ?? window.innerHeight;
     const width = Math.floor(viewport?.width ?? window.innerWidth);
     let fits = roots.length > 0 && !dashboard.hidden && !shell.classList.contains("profile-sidebar-stacked") &&
       width >= 901 && (viewport?.scale ?? 1) === 1;
@@ -94,13 +97,15 @@ window.dweatherFit = (() => {
     shell.classList.toggle("window-fit", fits);
     if (fits) {
       const branches = roots.map(measure);
-      const spare = height - footer.getBoundingClientRect().bottom;
+      const spare = height - footerBottom();
       fits = branches.some(branch => branch.chart) && branches.every(branch => branch.readable) &&
         spare >= 0 && sidebar.scrollHeight <= sidebar.clientHeight && sidebar.scrollWidth <= sidebar.clientWidth &&
         page.scrollWidth <= page.clientWidth;
       if (fits) {
-        for (const branch of branches) allocate(branch, branch.height + spare);
-        fits = footer.getBoundingClientRect().bottom <= height && page.scrollHeight <= page.clientHeight &&
+        // Native page zoom can round the allocated tracks up to a device pixel.
+        const growth = Math.max(0, Math.floor(spare) - 1);
+        for (const branch of branches) allocate(branch, branch.height + growth);
+        fits = footerBottom() <= height && page.scrollHeight <= page.clientHeight &&
           page.scrollWidth <= page.clientWidth;
       }
     }
@@ -109,6 +114,11 @@ window.dweatherFit = (() => {
       clearSizes();
     }
     for (const chart of dashboard.querySelectorAll(".chart")) resizeWeatherChart(chart, fits);
+    // Measuring the shorter candidate can clamp the scroll position even if
+    // the candidate is rejected. Restore it after the fallback has its full size.
+    if (!fits && (page.scrollTop !== scrollTop || page.scrollLeft !== scrollLeft)) {
+      page.scrollTo({ top: scrollTop, left: scrollLeft, behavior: "instant" });
+    }
   }
 
   function schedule() {

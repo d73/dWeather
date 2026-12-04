@@ -55,7 +55,7 @@ def stacked_profile(default):
 
 
 @pytest.mark.integration
-def test_stacked_charts_fit_and_reflow():
+def test_stacked_charts_fit_and_reflow(tmp_path):
     chrome = chrome_path()
     if chrome is None:
         pytest.skip("Chrome not installed")
@@ -99,8 +99,12 @@ def test_stacked_charts_fit_and_reflow():
             route.fulfill(status=404)
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=str(chrome))
-        page = browser.new_page(viewport={"width": 1280, "height": 720})
+        browser = playwright.chromium.launch_persistent_context(
+            tmp_path / "chrome", headless=True, executable_path=str(chrome),
+            args=["--force-device-scale-factor=1"], ignore_default_args=["--hide-scrollbars"],
+            viewport={"width": 1280, "height": 720},
+        )
+        page = browser.pages[0]
         page.route("https://dweather.test/**", serve)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -229,6 +233,25 @@ def test_stacked_charts_fit_and_reflow():
             expect(daily).to_have_attribute("viewBox", "0 0 400 230")
             assert check_chart_marks(hourly, 72, fitted=False) == check_chart_marks(daily, 14, fitted=False)
 
+        page.set_viewport_size({"width": 1280, "height": 600})
+        expect(page.locator(".window-fit")).to_have_count(0)
+        page.mouse.move(840, 400)
+        for _ in range(2):
+            page.mouse.wheel(0, 1000)
+            page.wait_for_function("scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 1")
+            scroll_before_update = page.evaluate("scrollY")
+            page.locator("#updated").evaluate("""updated => {
+                updated.textContent += " ";
+                return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            }""")
+            assert page.evaluate("scrollY") == scroll_before_update
+
+        scroll_before_resize = page.evaluate("scrollY")
+        page.set_viewport_size({"width": 1280, "height": 580})
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        expect(page.locator(".window-fit")).to_have_count(0)
+        assert page.evaluate("scrollY") == scroll_before_resize
+
         page.set_viewport_size({"width": 1280, "height": 720})
         expect(shell).to_have_class(FITTED)
         page.locator("footer").evaluate("""footer => {
@@ -241,6 +264,22 @@ def test_stacked_charts_fit_and_reflow():
         expect(page.locator("footer a")).to_be_visible()
         page.locator("#test-extra-attribution").evaluate("note => note.remove()")
         expect(shell).to_have_class(FITTED)
+
+        page.set_viewport_size({"width": 2560, "height": 1236})
+        chrome_settings = browser.new_page()
+        chrome_settings.goto("chrome://settings/appearance")
+        for zoom in (125, 150):
+            chrome_settings.locator("#zoomLevel").select_option(label=f"{zoom}%")
+            page.wait_for_function("factor => Math.abs(devicePixelRatio - factor) < 0.002", arg=zoom / 100)
+            page.wait_for_function("""() => {
+                const page = document.documentElement;
+                return document.querySelector(".window-fit") && page.scrollHeight === page.clientHeight &&
+                    document.querySelector("footer").getBoundingClientRect().bottom <= visualViewport.height;
+            }""")
+        chrome_settings.locator("#zoomLevel").select_option(label="100%")
+        chrome_settings.close()
+        page.bring_to_front()
+
         select("")
         expect(selector).to_have_text("Using: default")
         expect(page.locator("#hours .hour")).to_have_count(24)
