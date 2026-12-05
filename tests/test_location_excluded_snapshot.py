@@ -36,8 +36,10 @@ def rehearsal(tmp_path):
     derek.write_bytes(b'\xef\xbb\xbf// Personal dashboard\r\n' + json.dumps(alternate, indent=2).encode("utf-8"))
     reviewed = tmp_path / "screened-text.json"
     reviewed.write_text(json.dumps(["// Personal dashboard", "derek", "Winter Storm"]), encoding="utf-8")
+    archive_root = tmp_path / "global-config"
+    archive_root.mkdir()
     return dict(settings=settings, default_layout=default, derek_layout=derek, reviewed_text=reviewed,
-                archive=tmp_path / "archive", restore=tmp_path / "restore")
+                archive=archive_root / "dweather", restore=tmp_path / "restore")
 
 
 def test_snapshot_roundtrip(rehearsal, monkeypatch):
@@ -50,14 +52,15 @@ def test_snapshot_roundtrip(rehearsal, monkeypatch):
     archive, restore = rehearsal["archive"], rehearsal["restore"]
     archive_files = {path.relative_to(archive): path.read_bytes() for path in archive.rglob("*") if path.is_file()}
     assert set(archive_files) == {
-        Path("config.json"), Path("layouts/personal/default.json"), Path("layouts/personal/derek.json"),
+        Path("config/config.json"),
+        Path("config/layouts/personal/default.json"),
+        Path("config/layouts/personal/derek.json"),
     }
-    assert {path.relative_to(restore): path.read_bytes() for path in restore.rglob("*") if path.is_file()} == {
-        Path("config") / path: content for path, content in archive_files.items()
-    }
-    assert archive_files[Path("layouts/personal/default.json")] == inputs[default]
-    assert archive_files[Path("layouts/personal/derek.json")] == inputs[derek]
-    archived = json.loads(archive_files[Path("config.json")])
+    restored_files = {path.relative_to(restore): path.read_bytes() for path in restore.rglob("*") if path.is_file()}
+    assert restored_files == archive_files
+    assert archive_files[Path("config/layouts/personal/default.json")] == inputs[default]
+    assert archive_files[Path("config/layouts/personal/derek.json")] == inputs[derek]
+    archived = json.loads(archive_files[Path("config/config.json")])
     assert archived.keys() == PREFERENCES | LOCATION_FIELDS
     assert {key: archived[key] for key in LOCATION_FIELDS} == {
         "cities": [], "home_city": None, "selected_city": None,
