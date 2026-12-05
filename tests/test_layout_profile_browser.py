@@ -24,7 +24,7 @@ def test_profile_picker_and_responsive_layout():
     chrome = chrome_path()
     if chrome is None:
         pytest.skip("Chrome not installed")
-    default = read_profile(PROJECT / "layouts" / "default.json")
+    default = read_profile(PROJECT / "config" / "layouts" / "default.json")
     alternate = deepcopy(default)
     alternate["profile"] = "Expanded"
     alternate["datasets"]["hourly-24"]["count"] = 72
