@@ -3,6 +3,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from dweather.paths import child_environment
 from dweather.tile_message import build_message
 
 # Fixed script; weather content goes only through stdin, never into a shell command.
@@ -38,6 +39,7 @@ def send_update(data: dict, *, timeout: float = 4.0) -> bool:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=timeout,
+            env=child_environment(),
             creationflags=subprocess.CREATE_NO_WINDOW,
             check=False,
         )

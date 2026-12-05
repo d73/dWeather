@@ -12,7 +12,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from dweather.network import lan_addresses
-from dweather.paths import PROJECT_ROOT, configured_port, data_root, logs_root
+from dweather.paths import PROJECT_ROOT, child_environment, configured_port, data_root, logs_root
 from dweather.usage import LOG, configure_usage
 
 ROOT = data_root()
@@ -64,7 +64,7 @@ def start(port: int) -> None:
     if os.name != "nt" or not pythonw.is_file():
         raise RuntimeError("A Windows project environment with pythonw.exe is required.")
     flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS
-    child_env = {**os.environ, "DWEATHER_PORT": str(port), "DWEATHER_BACKGROUND": "1"}
+    child_env = {**child_environment(), "DWEATHER_PORT": str(port), "DWEATHER_BACKGROUND": "1"}
     child_env["DWEATHER_LAUNCH_SOURCE"] = os.environ.get("DWEATHER_LAUNCH_ACTION", "launcher")
     if os.environ.get("DWEATHER_DATA_DIR"):
         child_env["DWEATHER_DATA_DIR"] = str(ROOT)

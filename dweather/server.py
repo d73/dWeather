@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from dotenv import dotenv_values, set_key
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -30,19 +29,31 @@ from pydantic import BaseModel, Field
 
 from dweather.cache import Cache, CacheEntry
 from dweather.city_labels import medium_name, saved_names
-from dweather.config import Config, ConfigSnapshot, FutureConfigVersion, load_config, read_config_snapshot, save_config
+from dweather.config import (
+    Config,
+    ConfigSnapshot,
+    FutureConfigVersion,
+    ProviderCredentials,
+    load_config,
+    read_config_snapshot,
+    save_config,
+)
 from dweather.dismissals import read_dismissals, update_dismissals
 from dweather.errors import error_message, error_response
 from dweather.fsutil import atomic_write, file_stamp
 from dweather.geo import city_from_candidate, guess_city, host_country, resolve_city, search_cities
-from dweather.layout_profiles import discover_profiles
+from dweather.layout_profiles import discover_project_profiles
 from dweather.models import City, WeatherData
 from dweather.network import lan_addresses, trusted_address
 from dweather.paths import (
     PROJECT_ROOT,
+    PROVIDER_KEY_NAME,
     config_root,
     configured_port,
+    credential_path,
+    credential_stamp,
     data_root,
+    legacy_credential_paths,
     logs_root,
     prepare_data,
     settings_migration_pending,
@@ -62,13 +73,6 @@ CONFIG_PATH = config_root(ROOT) / "config.json"
 WEB = Path(__file__).parent / "web"
 
 
-def load_api_key(path: Path) -> None:
-    """Prefer a non-empty file key; leave an existing environment key otherwise."""
-    value = dotenv_values(path).get("VISUAL_CROSSING_API_KEY")
-    if value and value.strip():
-        os.environ["VISUAL_CROSSING_API_KEY"] = value.strip()
-
-
 config_lock = threading.Lock()
 
 
@@ -81,6 +85,7 @@ def forecast_guard(city_id: str):
 
 cache = Cache(ROOT / "cache", forecast_guard=forecast_guard)
 key_lock = threading.Lock()
+credentials = ProviderCredentials()
 key_verify_lock = threading.Lock()
 notice_lock = threading.Lock()
 key_validation: dict[str, tuple[str, float]] = {}
@@ -224,9 +229,18 @@ async def maintain_storage():
 @asynccontextmanager
 async def lifespan(_app):
     global background_worker, control_token, control_path
-    configure_usage(ROOT)
+    configure_usage(ROOT, credential_key=lambda: credentials.key)
     prepare_data(ROOT)
-    load_api_key(config_root(ROOT) / ".env")
+    path = credential_path(ROOT)
+    if PROVIDER_KEY_NAME in os.environ:
+        LOG.warning("settings.ignored_inherited_credential path=%s", path)
+    with key_lock:
+        credentials.key = ""
+        key_validation.clear()
+        try:
+            credentials.load(path)
+        except (OSError, ValueError):
+            LOG.warning("settings.credential_read_failed path=%s", path)
     with config_lock, contextlib.suppress(FutureConfigVersion):
         # Keep a newer file untouched; API reads report E_CONFIG_NEWER.
         load_config(CONFIG_PATH, repair=True)
@@ -235,7 +249,7 @@ async def lifespan(_app):
         control_token = secrets.token_urlsafe(32)
         control_path = ROOT / f".dweather-control-{running_server.config.port}.json"
         atomic_write(control_path, json.dumps({"token": control_token}))
-    background_worker = Worker(ROOT, cache, on_cycle=publish_primary_tile)
+    background_worker = Worker(ROOT, cache, on_cycle=publish_primary_tile, credential_key=lambda: credentials.key)
     background_worker.start()
     activity.last_activity = time.monotonic()
     LOG.info("backend.initialized config=%s", CONFIG_PATH)
@@ -390,40 +404,39 @@ def save_api_key(payload: dict):
         key = key.strip(" ")
     if not isinstance(key, str) or not key or len(key) > 1024 or any(not 33 <= ord(char) <= 126 for char in key):
         raise HTTPException(400, "Enter an API key using printable ASCII characters without spaces")
+    path = credential_path(ROOT)
     try:
         with key_lock:
-            set_key(config_root(ROOT) / ".env", "VISUAL_CROSSING_API_KEY", key, quote_mode="always")
-            os.environ["VISUAL_CROSSING_API_KEY"] = key
+            credentials.save(path, key, legacy_paths=legacy_credential_paths(ROOT))
             key_validation.clear()
             _file_key_set.cache_clear()
             cache.credentials_changed()
             if background_worker:
                 background_worker.wake()
-    except (OSError, ValueError) as exc:
-        raise HTTPException(500, "Could not save the API key") from exc
-    LOG.info("settings.changed field=api_key path=%s", config_root(ROOT) / ".env")
+    except (OSError, ValueError):
+        LOG.warning("settings.credential_save_failed path=%s", path)
+        raise HTTPException(500, "Could not save the API key") from None
+    LOG.info("settings.changed field=api_key path=%s", path)
     return {"ok": True}
 
 
 @app.post("/api/key/reveal")
 def reveal_api_key():
     with key_lock:
-        key = os.environ.get("VISUAL_CROSSING_API_KEY", "")
+        key = credentials.key
     if not key:
         return error_response("E_KEY_MISSING")
     return JSONResponse({"key": key}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
 def key_status() -> str:
-    key = os.environ.get("VISUAL_CROSSING_API_KEY", "")
+    key = credentials.key
     if not key:
         return "missing"
-    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    with key_lock:
-        result = key_validation.get(digest)
-        if result and time.monotonic() - result[1] < KEY_VERIFICATION_TTL:
-            return result[0]
-        return "unverified"
+    result = key_validation.get(hashlib.sha256(key.encode("utf-8")).hexdigest())
+    if result and time.monotonic() - result[1] < KEY_VERIFICATION_TTL:
+        return result[0]
+    return "unverified"
 
 
 @app.post("/api/key/verify")
@@ -435,7 +448,7 @@ def verify_api_key():
 
 def _verify_api_key():
     with key_lock:
-        key = os.environ.get("VISUAL_CROSSING_API_KEY", "")
+        key = credentials.key
         if key:
             digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
             result = key_validation.get(digest)
@@ -456,7 +469,7 @@ def _verify_api_key():
     except (OSError, ValueError, TypeError):
         status = "unverified"
     with key_lock:
-        current_key = os.environ.get("VISUAL_CROSSING_API_KEY", "")
+        current_key = credentials.key
         if not hmac.compare_digest(current_key.encode("utf-8"), key.encode("utf-8")):
             return {"status": "unverified"}
         key_validation.clear()
@@ -507,8 +520,7 @@ def config_snapshot() -> ConfigSnapshot:
 
 @lru_cache(maxsize=1)
 def _file_key_set(path: Path, _stamp: tuple[int, ...] | None) -> bool:
-    file_key = dotenv_values(path).get("VISUAL_CROSSING_API_KEY")
-    return bool(file_key and file_key.strip())
+    return _stamp is not None and bool(credentials.read(path))
 
 
 @lru_cache(maxsize=1)
@@ -550,15 +562,14 @@ def config_notice(snapshot: ConfigSnapshot) -> str | None:
 def config_payload(current: Config, snapshot: ConfigSnapshot) -> dict:
     data = asdict(current)
     data["cities"] = [{**asdict(city), "id": city.id} for city in current.cities]
-    data["api_key_set"] = bool(os.environ.get("VISUAL_CROSSING_API_KEY"))
-    data["api_key_status"] = key_status()
     with key_lock:
-        path = (config_root(ROOT) / ".env").resolve()
+        data["api_key_set"] = bool(credentials.key)
+        data["api_key_status"] = key_status()
+        path = credential_path(ROOT)
         try:
-            stamp = file_stamp(path.stat())
-        except FileNotFoundError:
-            stamp = None
-        data["api_key_file_set"] = _file_key_set(path, stamp)
+            data["api_key_file_set"] = _file_key_set(path, credential_stamp(path))
+        except (OSError, ValueError):
+            data["api_key_file_set"] = False
     data["config_notice"] = config_notice(snapshot)
     return data
 
@@ -804,7 +815,7 @@ def add_city(query: Query):
     if not query.query.strip() or len(query.query) > 200:
         raise HTTPException(400, "Enter a location between 1 and 200 characters")
     try:
-        city = resolve_city(query.query)
+        city = resolve_city(query.query, api_key=credentials.key)
     except (KeyError, TypeError):
         raise HTTPException(502, "Weather service returned unexpected data") from None
     except (ValueError, RuntimeError, OSError) as exc:
@@ -918,7 +929,8 @@ def refresh_weather(city_id: str, request: RefreshRequest):
         raise HTTPException(404, "City not found")
     try:
         result = cached_timeline(
-            city, current.units, cache, force=request.force, ttl_seconds=current.weather_ttl_seconds
+            city, current.units, cache, force=request.force, api_key=credentials.key,
+            ttl_seconds=current.weather_ttl_seconds,
         )
         data = weather_payload(normalize(result.data), current)
         failure = None
@@ -990,7 +1002,7 @@ def bootstrap():
         "paths": {"dismissals": str((ROOT / "dismissals.json").resolve())},
         "readings": readings_by_city,
         "weather": cached_weather,
-        "layout_profiles": discover_profiles(PROJECT_ROOT / "layouts"),
+        "layout_profiles": discover_project_profiles(PROJECT_ROOT),
     }
 
 
@@ -1016,7 +1028,7 @@ def clear_cache():
 def main():
     import uvicorn
 
-    handler = configure_usage(ROOT)
+    handler = configure_usage(ROOT, credential_key=lambda: credentials.key)
     source = os.environ.get("DWEATHER_LAUNCH_SOURCE", "login" if sys.argv[0] == "-c" else "direct")
     try:
         run_backend(uvicorn, source, handler)

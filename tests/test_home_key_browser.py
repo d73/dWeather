@@ -45,12 +45,14 @@ class HomeAndKeyBrowserTests(unittest.TestCase):
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
             test_key = "test-key-for-ui-reveal"
+            (root / "secrets").mkdir()
+            (root / "secrets" / ".env").write_text(f"VISUAL_CROSSING_API_KEY={test_key}\n", encoding="utf-8")
             env = {
                 **os.environ,
                 "DWEATHER_DATA_DIR": str(root),
                 "DWEATHER_PORT": str(port),
-                "VISUAL_CROSSING_API_KEY": test_key,
             }
+            env.pop("VISUAL_CROSSING_API_KEY", None)
             process = subprocess.Popen(
                 browser_server_command(),
                 cwd=project,
@@ -125,6 +127,12 @@ class HomeAndKeyBrowserTests(unittest.TestCase):
                         page.wait_for_function("document.querySelector('#settings-key').placeholder === '••••••••'")
                         self.assertEqual(field.get_attribute("placeholder"), "••••••••")
                         self.assertEqual(field.evaluate("e => e.labels[0].textContent"), "Visual Crossing API key")
+                        page.locator('label[for="settings-key"]').hover()
+                        self.assertTrue(tooltip.is_visible())
+                        self.assertEqual(
+                            tooltip.inner_text(),
+                            "Stored in config/secrets/.env, or secrets/.env under DWEATHER_DATA_DIR",
+                        )
                         for light in (False, True):
                             contrast = field.evaluate("""(e, light) => {
                                 const hadLight = document.body.classList.contains('light');
@@ -183,10 +191,27 @@ class HomeAndKeyBrowserTests(unittest.TestCase):
                         self.assertEqual(field.get_attribute("type"), "password")
                         page.locator("#settings-close").click()
                         b_button = page.locator(f'.city-row[data-city-id="{b.id}"] .city')
-                        b_button.focus()
-                        b_button.press("ArrowUp")
+                        page.evaluate("""() => {
+                            const refresh = refreshCityReadings;
+                            refreshCityReadings = () => window.pendingCityReadings = refresh();
+                        }""")
+
+                        def is_reorder(response):
+                            return response.url.endswith("/api/cities/reorder")
+
+                        with page.expect_response(is_reorder) as first_move:
+                            b_button.press("ArrowUp")
+                        self.assertEqual(first_move.value.status, 200)
+                        self.assertEqual(first_move.value.request.post_data_json, {"ids": [c.id, b.id, a.id]})
                         page.wait_for_function("() => !cityMoveInProgress")
-                        b_button.press("ArrowUp")
+                        # The readings refresh can replace every city button after the reorder finishes.
+                        page.evaluate("() => window.pendingCityReadings")
+                        self.assertEqual(page.evaluate("config.cities.map(city => city.id)"), [c.id, b.id, a.id])
+                        self.assertEqual(page.evaluate("config.home_city"), c.id)
+                        with page.expect_response(is_reorder) as second_move:
+                            b_button.press("ArrowUp")
+                        self.assertEqual(second_move.value.status, 200)
+                        self.assertEqual(second_move.value.request.post_data_json, {"ids": [b.id, c.id, a.id]})
                         prompt = page.get_by_role("dialog", name="Set Boston as home?")
                         prompt.wait_for(state="visible")
                         self.assertTrue(

@@ -2,7 +2,6 @@
 
 import json
 import math
-import os
 import time
 from collections.abc import Sequence
 from urllib.error import HTTPError, URLError
@@ -32,12 +31,11 @@ def timeline(
         raise ValueError("Invalid units")
     if not location.strip():
         raise ValueError("Location is required")
-    key = api_key if api_key is not None else os.environ.get("VISUAL_CROSSING_API_KEY")
-    if not key:
+    if not api_key:
         raise ValueError("VISUAL_CROSSING_API_KEY is not set")
     params = {
         "unitGroup": "us" if units == "imperial" else "metric",
-        "key": key,
+        "key": api_key,
         "include": "current,days,hours,alerts",
         "contentType": "json",
     }
@@ -48,10 +46,10 @@ def timeline(
     try:
         return fetch(BASE_URL + location_path + "?" + urlencode(params))
     except HTTPError as exc:
-        LOG.exception("provider.failed service=VisualCrossing status=%s", exc.code)
+        LOG.warning("provider.failed service=VisualCrossing status=%s", exc.code)
         raise RuntimeError(f"Weather service returned HTTP {exc.code}") from None
     except URLError:
-        LOG.exception("provider.failed service=VisualCrossing")
+        LOG.warning("provider.failed service=VisualCrossing")
         raise RuntimeError("Weather service is unavailable") from None
 
 

@@ -16,7 +16,7 @@ from dweather.layout_profiles import read_profile, validate_profile
 from dweather.models import City
 
 PROJECT = Path(__file__).resolve().parents[1]
-DEFAULT = PROJECT / "layouts" / "default.json"
+DEFAULT = PROJECT / "config" / "layouts" / "default.json"
 FITTED = re.compile(r"(?:^| )window-fit(?: |$)")
 
 

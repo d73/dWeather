@@ -24,7 +24,7 @@ def test_profile_picker_and_responsive_layout():
     chrome = chrome_path()
     if chrome is None:
         pytest.skip("Chrome not installed")
-    default = read_profile(PROJECT / "layouts" / "default.json")
+    default = read_profile(PROJECT / "config" / "layouts" / "default.json")
     alternate = deepcopy(default)
     alternate["profile"] = "Expanded"
     alternate["datasets"]["hourly-24"]["count"] = 72
@@ -100,6 +100,9 @@ def test_profile_picker_and_responsive_layout():
             return page.get_by_label("Layout", exact=True)
 
         picker = open_settings()
+        expect(page.locator("svg.layout-profile-icon title").first).to_have_text(
+            "Layout profiles load from config/layouts/ and config/layouts/personal/"
+        )
         status = page.locator("#layout-profile-status")
         expect(picker.locator("option")).to_have_text(["Automatic", "Expanded", "default"])
         expect(status).to_have_text("Using: default")
@@ -201,5 +204,9 @@ def test_profile_picker_and_responsive_layout():
         picker = open_settings()
         expect(picker).to_be_disabled()
         expect(status).to_have_text("No usable profiles · using built-in")
+        expect(page.locator("#layout-profile-info")).to_be_visible()
+        expect(page.locator("#layout-profile-info title")).to_have_text(
+            "Add a valid JSONC profile to config/layouts/personal/ to enable switching"
+        )
         expect(page.locator("#hours .hour")).to_have_count(24)
         browser.close()

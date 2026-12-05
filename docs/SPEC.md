@@ -7,12 +7,18 @@
 ## Template decisions and exceptions
 
 - Derek explicitly deferred bundling on November 20; section 13's self-contained
-  distribution build is not implemented. Settings and the API key live in `config/`, and runtime state lives in `data/`.
-  An explicit `DWEATHER_DATA_DIR` keeps settings and the key in its selected directory.
+  distribution build is not implemented. Settings live in `config/config.json`, the Visual Crossing
+  key in `config/secrets/.env`, and runtime state in `data/`. With `DWEATHER_DATA_DIR`, the selected
+  root contains `config.json` and `secrets/.env`. Layouts always come from the checkout, with
+  personal profiles in `config/layouts/personal/` taking precedence over shipped files by basename.
   Startup relocates eligible legacy files when the destination is free.
   Startup owns and writes the ignored layout migration marker .root-layout-migrated in
   the selected data directory. It has no expiry. The operator removes it only when
   intentionally rebuilding the local data directory.
+  Startup also writes the ignored `.credential-migrated` marker beside the credential file when
+  it has resolved matching legacy credentials. This keeps an older copy from being imported again.
+  The marker has no expiry. The operator removes it only when intentionally resetting the
+  local credential migration.
   Startup keeps differing root copies in the ignored data/legacy-root/ directory.
   It adds a new archive only when relocating a legacy file. Archives do not expire.
   The operator can remove them after verifying the migrated data.

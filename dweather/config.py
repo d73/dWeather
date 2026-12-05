@@ -4,13 +4,71 @@ import contextlib
 import json
 import os
 import shutil
+import tempfile
 import threading
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from dotenv import dotenv_values, set_key
+
 from dweather.fsutil import atomic_write, file_identity, file_stamp
 from dweather.models import City
+from dweather.paths import PROVIDER_KEY_NAME, credential_stamp, credential_write_lock
+
+
+class ProviderCredentials:
+    """The service-owned credential, separate from serialized preferences."""
+
+    def __init__(self):
+        self.key = ""
+
+    def load(self, path: Path) -> None:
+        self.key = self.read(path)
+
+    @staticmethod
+    def read(path: Path) -> str:
+        stamp = credential_stamp(path)
+        if stamp is None:
+            return ""
+        with path.open(encoding="utf-8") as source:
+            if file_identity(os.fstat(source.fileno())) != stamp[:4]:
+                raise OSError("Credential file changed before reading")
+            value = dotenv_values(stream=source, interpolate=False).get(PROVIDER_KEY_NAME)
+        if credential_stamp(path) != stamp:
+            raise OSError("Credential file changed during reading")
+        return (value or "").strip()
+
+    def save(self, path: Path, key: str, *, legacy_paths: tuple[Path, ...] = ()) -> None:
+        with credential_write_lock(path):
+            previous = credential_stamp(path)
+            if previous is None and any(credential_stamp(legacy) is not None for legacy in legacy_paths):
+                raise OSError("Resolve the pending legacy credential migration before saving")
+            descriptor, pending_name = tempfile.mkstemp(dir=path.parent, prefix=".credentials-")
+            pending = Path(pending_name)
+            try:
+                with os.fdopen(descriptor, "wb") as stage:
+                    if previous is not None:
+                        with path.open("rb") as source:
+                            if file_identity(os.fstat(source.fileno())) != previous[:4]:
+                                raise OSError("Credential file changed before copying")
+                            shutil.copyfileobj(source, stage)
+                set_key(pending, PROVIDER_KEY_NAME, key, quote_mode="always")
+                if self.read(pending) != key:
+                    raise ValueError("Credential could not be saved losslessly")
+                with pending.open("r+b") as written:
+                    os.fsync(written.fileno())
+                if credential_stamp(path) != previous:
+                    raise OSError("Credential file changed before saving")
+                if previous is None and os.name != "nt":
+                    os.link(pending, path)
+                elif previous is None:
+                    pending.rename(path)
+                else:
+                    pending.replace(path)
+            finally:
+                pending.unlink(missing_ok=True)
+        self.key = key
 
 
 @dataclass

@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from pathlib import Path
@@ -5,11 +6,13 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from dotenv import dotenv_values
+from dotenv import set_key as write_dotenv_key
 from fastapi.testclient import TestClient
 
 from dweather import server
 from dweather.cache import Cache, CacheEntry
-from dweather.config import Config, ConfigSnapshot, save_config
+from dweather.config import Config, ConfigSnapshot, ProviderCredentials, save_config
+from dweather.layout_profiles import read_profile
 from dweather.models import City
 
 
@@ -20,6 +23,8 @@ class ServerTests(unittest.TestCase):
         self.root_patch = patch.object(server, "ROOT", self.root)
         self.config_path_patch = patch.object(server, "CONFIG_PATH", self.root / "config.json")
         self.cache_patch = patch.object(server, "cache", Cache(self.root / "cache"))
+        self.credentials_patch = patch.object(server, "credentials", ProviderCredentials())
+        self.credentials_patch.start()
         self.root_patch.start()
         self.config_path_patch.start()
         self.cache_patch.start()
@@ -32,6 +37,7 @@ class ServerTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.credentials_patch.stop()
         self.cache_patch.stop()
         self.config_path_patch.stop()
         self.root_patch.stop()
@@ -61,6 +67,21 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/settings", json={"theme": "system"}).status_code, 200)
         self.assertEqual(self.client.get("/api/config").json()["theme"], "system")
         self.assertEqual(self.client.post("/api/settings", json={"units": "bad"}).status_code, 400)
+
+    def test_bootstrap_uses_shipped_and_personal_layouts_from_project(self):
+        project = self.root / "project"
+        shipped = project / "config" / "layouts"
+        personal = shipped / "personal"
+        personal.mkdir(parents=True)
+        default = read_profile(server.PROJECT_ROOT / "config" / "layouts" / "default.json")
+        (shipped / "default.json").write_text(json.dumps(default), encoding="utf-8")
+        with patch.object(server, "PROJECT_ROOT", project):
+            self.assertEqual(self.client.get("/api/bootstrap").json()["layout_profiles"], [default])
+            override = {**default, "profile": "Personal default"}
+            alternate = {**default, "profile": "Alternate"}
+            (personal / "default.json").write_text(json.dumps(override), encoding="utf-8")
+            (personal / "other.json").write_text(json.dumps(alternate), encoding="utf-8")
+            self.assertEqual(self.client.get("/api/bootstrap").json()["layout_profiles"], [override, alternate])
 
     def test_weather_background_setting_validation_and_persistence(self):
         self.assertEqual(self.client.get("/api/bootstrap").json()["config"]["weather_background"], "cards")
@@ -298,11 +319,12 @@ class ServerTests(unittest.TestCase):
     def test_config_notice_and_env_invalidate_independently(self):
         config_path = self.root / "config.json"
         save_config(config_path, Config())
-        env_path = self.root / ".env"
+        env_path = server.credential_path(self.root)
+        env_path.parent.mkdir()
         env_path.write_text("VISUAL_CROSSING_API_KEY=  \n", encoding="utf-8")
         with (
             patch.object(Path, "glob", autospec=True, side_effect=Path.glob) as glob,
-            patch.object(server, "dotenv_values", wraps=dotenv_values) as dotenv,
+            patch("dweather.config.dotenv_values", wraps=dotenv_values) as dotenv,
         ):
             self.assertFalse(self.client.get("/api/config").json()["api_key_file_set"])
             self.assertIsNone(self.client.get("/api/config").json()["config_notice"])
@@ -412,7 +434,9 @@ class ServerTests(unittest.TestCase):
 
     def test_saved_key_reveal_requires_trusted_peer_origin_and_token_and_is_not_cached(self):
         fake_key = "test-key-for-local-reveal"
-        with patch.dict(os.environ, {"VISUAL_CROSSING_API_KEY": fake_key}):
+        path = server.credential_path(self.root)
+        server.credentials.save(path, fake_key)
+        with patch.object(server.credentials, "key", fake_key):
             response = self.client.post("/api/key/reveal", json={})
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["key"], fake_key)
@@ -446,7 +470,7 @@ class ServerTests(unittest.TestCase):
                 ) as public,
             ):
                 self.assertEqual(public.post("/api/key/reveal", json={}).status_code, 403)
-        with patch.dict(os.environ, {"VISUAL_CROSSING_API_KEY": ""}):
+        with patch.object(server.credentials, "key", ""):
             missing = self.client.post("/api/key/reveal", json={})
             self.assertEqual(missing.status_code, 404)
             self.assertEqual(missing.json()["code"], "E_KEY_MISSING")
@@ -565,28 +589,49 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/cities/1.000000,2.000000").status_code, 200)
         self.assertEqual(self.client.get("/api/config").json()["home_city"], city.id)
 
-    def test_file_key_precedence_and_blank_fallback(self):
-        env_file = self.root / ".env"
-        with patch.dict(os.environ, {"VISUAL_CROSSING_API_KEY": "system"}):
-            env_file.write_text("VISUAL_CROSSING_API_KEY=\n")
-            server.load_api_key(env_file)
-            self.assertEqual(os.environ["VISUAL_CROSSING_API_KEY"], "system")
-            env_file.write_text("VISUAL_CROSSING_API_KEY=file\n")
-            server.load_api_key(env_file)
-            self.assertEqual(os.environ["VISUAL_CROSSING_API_KEY"], "file")
+    def test_startup_uses_only_override_key_and_ignores_inherited_key(self):
+        project = self.root / "project"
+        override = self.root / "override"
+        checkout_file = project / "config" / "secrets" / ".env"
+        checkout_file.parent.mkdir(parents=True)
+        checkout_file.write_text("VISUAL_CROSSING_API_KEY=synthetic-checkout\n", encoding="utf-8")
+        with (
+            patch("dweather.paths.PROJECT_ROOT", project),
+            patch.object(server, "ROOT", override),
+            patch.object(server, "CONFIG_PATH", override / "config.json"),
+            patch.object(server, "Worker"),
+            patch.dict(os.environ, {
+                "DWEATHER_DATA_DIR": str(override), "VISUAL_CROSSING_API_KEY": "synthetic-inherited",
+            }),
+        ):
+            with self.assertLogs("dweather", "WARNING") as log, self.client:
+                self.assertFalse(self.client.get("/api/config").json()["api_key_set"])
+                self.assertEqual(os.environ["VISUAL_CROSSING_API_KEY"], "synthetic-inherited")
+            self.assertIn(str(server.credential_path(override)), "\n".join(log.output))
+            self.assertNotIn("synthetic-inherited", "\n".join(log.output))
+            (override / ".env").write_text("VISUAL_CROSSING_API_KEY=synthetic-local\n", encoding="utf-8")
+            with self.client:
+                self.assertTrue(self.client.get("/api/config").json()["api_key_set"])
+                self.assertEqual(server.credentials.key, "synthetic-local")
+                self.assertEqual(os.environ["VISUAL_CROSSING_API_KEY"], "synthetic-inherited")
+        self.assertIn("synthetic-checkout", checkout_file.read_text(encoding="utf-8"))
 
     def test_key_entry_preserves_env_and_never_returns_key(self):
-        env_file = self.root / ".env"
+        env_file = server.credential_path(self.root)
+        env_file.parent.mkdir()
         env_file.write_text("# keep this\nOTHER=value\nVISUAL_CROSSING_API_KEY=old\n", encoding="utf-8")
         server.cache.failures["x"] = (1000, "HTTP 401")
         worker = Mock()
         key = "test-quote-'\\-secret"
-        with patch.dict(os.environ, {}, clear=False), patch.object(server, "background_worker", worker):
+        with patch.dict(os.environ, {"VISUAL_CROSSING_API_KEY": "synthetic-inherited"}), (
+            patch.object(server, "background_worker", worker)
+        ):
             result = self.client.post("/api/key", json={"key": key})
             self.assertEqual(result.status_code, 200)
             self.assertNotIn(key, result.text)
             self.assertNotIn(key, self.client.get("/api/config").text)
-            self.assertEqual(os.environ["VISUAL_CROSSING_API_KEY"], key)
+            self.assertEqual(os.environ["VISUAL_CROSSING_API_KEY"], "synthetic-inherited")
+            self.assertEqual(server.credentials.key, key)
         self.assertEqual(dotenv_values(env_file)["VISUAL_CROSSING_API_KEY"], key)
         self.assertIn("# keep this\nOTHER=value\n", env_file.read_text())
         self.assertEqual(server.cache.failures, {})
@@ -598,21 +643,36 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
             if key:
                 self.assertNotIn(key, response.text)
-        self.assertFalse((self.root / ".env").exists())
+        self.assertFalse(server.credential_path(self.root).exists())
 
     def test_key_entry_trims_surrounding_spaces(self):
-        with patch.dict(os.environ, {}, clear=False):
+        with patch.dict(os.environ, {}, clear=True):
             response = self.client.post("/api/key", json={"key": "  KEY123  "})
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(os.environ["VISUAL_CROSSING_API_KEY"], "KEY123")
-            self.assertEqual(dotenv_values(self.root / ".env")["VISUAL_CROSSING_API_KEY"], "KEY123")
+            self.assertNotIn("VISUAL_CROSSING_API_KEY", os.environ)
+            self.assertEqual(dotenv_values(server.credential_path(self.root))["VISUAL_CROSSING_API_KEY"], "KEY123")
+
+    def test_key_save_does_not_overwrite_concurrent_file_edit(self):
+        path = server.credential_path(self.root)
+        server.credentials.save(path, "synthetic-current")
+
+        def edit_while_staging(staged, name, key, **kwargs):
+            path.write_text("VISUAL_CROSSING_API_KEY=synthetic-edit\n", encoding="utf-8")
+            return write_dotenv_key(staged, name, key, **kwargs)
+
+        with patch("dweather.config.set_key", side_effect=edit_while_staging):
+            response = self.client.post("/api/key", json={"key": "synthetic-pending"})
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn("synthetic-", response.text)
+        self.assertEqual(server.credentials.key, "synthetic-current")
+        self.assertEqual(dotenv_values(path)["VISUAL_CROSSING_API_KEY"], "synthetic-edit")
+        self.assertFalse(list(path.parent.glob(".credentials-*")))
 
     def test_key_verification_distinguishes_missing_rejected_and_unavailable(self):
         server.key_validation.clear()
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("VISUAL_CROSSING_API_KEY", None)
+        with patch.object(server.credentials, "key", ""):
             self.assertEqual(self.client.post("/api/key/verify", json={}).json()["status"], "missing")
-            os.environ["VISUAL_CROSSING_API_KEY"] = "private-test-key"
+            server.credentials.key = "private-test-key"
             self.assertEqual(self.client.get("/api/config").json()["api_key_status"], "unverified")
             with patch.object(server, "timeline", return_value={}) as check:
                 response = self.client.post("/api/key/verify", json={})
@@ -630,10 +690,10 @@ class ServerTests(unittest.TestCase):
             server.key_validation.clear()
             with patch.object(server, "timeline", side_effect=RuntimeError("Weather service is unavailable")):
                 self.assertEqual(self.client.post("/api/key/verify", json={}).json()["status"], "unverified")
-            os.environ["VISUAL_CROSSING_API_KEY"] = "different-key"
+            server.credentials.key = "different-key"
             self.assertEqual(self.client.get("/api/config").json()["api_key_status"], "unverified")
             def replace_key(*_args, **_kwargs):
-                os.environ["VISUAL_CROSSING_API_KEY"] = "newer-key"
+                server.credentials.key = "newer-key"
                 return {}
 
             with patch.object(server, "timeline", side_effect=replace_key):

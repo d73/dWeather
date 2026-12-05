@@ -17,6 +17,8 @@ usage.log.lock
 .dweather-control-*.json
 .env
 !/config/.env.example
+/config/secrets/
+/config/layouts/personal/
 dismissals.json
 data/
 /windows_shell/companion/bin/

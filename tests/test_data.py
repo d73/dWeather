@@ -171,25 +171,23 @@ class DataTests(unittest.TestCase):
         )
         self.assertEqual(guess.name, "Seattle, WA, US")
         self.assertIsNone(guess_city(fetch=lambda _: {"error": True}))
-        with patch.dict(os.environ, {"VISUAL_CROSSING_API_KEY": "test"}):
-            city = resolve_city("Seattle", fetch=lambda _: {"latitude": 47.6, "longitude": -122.3})
+        city = resolve_city("Seattle", api_key="test", fetch=lambda _: {"latitude": 47.6, "longitude": -122.3})
         self.assertEqual(city.name, "Seattle")
 
     def test_zip_names_use_optional_lookup_and_fall_back_without_changing_coordinates(self):
         data = {"resolvedAddress": "98101, USA", "latitude": 47.6, "longitude": -122.3}
-        with patch.dict(os.environ, {"VISUAL_CROSSING_API_KEY": "test"}):
-            city = resolve_city(
-                "98101",
-                fetch=lambda _: data,
-                zip_fetch=lambda _: {"places": [{"place name": "Seattle", "state abbreviation": "WA"}]},
-            )
-            self.assertEqual(city, City("Seattle, WA", 47.6, -122.3))
+        city = resolve_city(
+            "98101", api_key="test", fetch=lambda _: data,
+            zip_fetch=lambda _: {"places": [{"place name": "Seattle", "state abbreviation": "WA"}]},
+        )
+        self.assertEqual(city, City("Seattle, WA", 47.6, -122.3))
 
-            def offline(_):
-                raise OSError("offline")
+        def offline(_):
+            raise OSError("offline")
 
-            self.assertEqual(resolve_city("98101", fetch=lambda _: data, zip_fetch=offline).name, "98101, USA")
-            self.assertEqual(resolve_city("Seattle", fetch=lambda _: data, zip_fetch=offline).name, "98101, USA")
+        for query in ("98101", "Seattle"):
+            self.assertEqual(resolve_city(query, api_key="test", fetch=lambda _: data, zip_fetch=offline).name,
+                             "98101, USA")
         from dweather.geo import fetch_zip
 
         with patch("dweather.geo.fetch_json", return_value={}) as lookup:
@@ -325,8 +323,7 @@ class DataTests(unittest.TestCase):
                     cached_timeline(city, "imperial", cache, api_key="x", fetch=fail)
             self.assertEqual(len(calls), 1)
         urls = []
-        with patch.dict(os.environ, {"VISUAL_CROSSING_API_KEY": "x"}):
-            resolve_city("Seattle", fetch=lambda url: urls.append(url) or {"latitude": 1, "longitude": 2})
+        resolve_city("Seattle", api_key="x", fetch=lambda url: urls.append(url) or {"latitude": 1, "longitude": 2})
         self.assertIn("/today?", urls[0])
         self.assertEqual(parse_qs(urlsplit(urls[0]).query)["elements"], ["datetime"])
 

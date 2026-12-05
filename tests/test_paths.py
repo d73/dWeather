@@ -1,4 +1,5 @@
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -46,7 +47,7 @@ class DataPathTests(unittest.TestCase):
                     paths.prepare_data(root)
                 self.assertEqual((config / "config.json").read_text(), "current config")
                 self.assertEqual((config / "config.json.premigration").read_text(), "backup")
-                self.assertEqual((config / ".env").read_text(), "KEY=fixture\n")
+                self.assertEqual(paths.credential_path(root).read_text(), "KEY=fixture\n")
                 self.assertFalse((project / ".env").exists())
                 self.assertFalse((root / "config.json").exists())
                 self.assertFalse((project / "config.json").exists())
@@ -82,7 +83,7 @@ class DataPathTests(unittest.TestCase):
             self.assertTrue((project / "cache" / "old.json").is_file())
             self.assertFalse((root / "cache" / "old.json").exists())
 
-    def test_identical_root_copy_is_removed_and_differs_are_archived_without_overwrite(self):
+    def test_identical_credentials_are_preserved_and_old_settings_are_archived_without_overwrite(self):
         with TemporaryDirectory() as directory:
             project = Path(directory)
             root = project / "data"
@@ -99,9 +100,10 @@ class DataPathTests(unittest.TestCase):
                 self.assertLogs("dweather", level="INFO") as log,
             ):
                 paths.prepare_data(root)
-            self.assertFalse((project / ".env").exists())
+                credential = paths.credential_path(root)
+            self.assertTrue((project / ".env").exists())
             self.assertFalse((archive / ".env").exists())
-            self.assertEqual((project / "config" / ".env").read_bytes(), b"KEY=fixture")
+            self.assertEqual(credential.read_bytes(), b"KEY=fixture")
             self.assertFalse((project / "config.json").exists())
             self.assertEqual((archive / "config.json").read_bytes(), b"previous archive")
             self.assertEqual((archive / "config.json.1").read_bytes(), b"older config")
@@ -135,7 +137,7 @@ class DataPathTests(unittest.TestCase):
                 self.assertFalse((root / paths.MIGRATION_MARKER).exists())
                 self.assertFalse((target / "config.json").exists())
                 self.assertTrue(paths.settings_migration_pending(root, target / "config.json"))
-                self.assertTrue((target / ".env").is_file())
+                self.assertTrue(paths.credential_path(root).is_file())
                 self.assertTrue(current.is_file())
                 self.assertTrue((project / "config.json").is_file())
                 self.assertNotIn("private fixture details", "\n".join(log.output))
@@ -216,6 +218,78 @@ class DataPathTests(unittest.TestCase):
                 paths.prepare_data(paths.data_root())
             self.assertTrue(target.is_dir())
             self.assertFalse((target / ".env").exists())
+
+    def test_credential_move_retries_with_existing_root_marker(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / paths.MIGRATION_MARKER).touch()
+            legacy = root / ".env"
+            legacy.write_bytes(b"VISUAL_CROSSING_API_KEY=synthetic-old\n")
+            target = paths.credential_path(root)
+            with (
+                patch.object(paths, "_publish_legacy_credential", side_effect=PermissionError("synthetic detail")),
+                self.assertLogs("dweather", "WARNING") as log,
+            ):
+                paths.prepare_data(root)
+            self.assertTrue(legacy.is_file())
+            self.assertFalse(target.exists())
+            self.assertNotIn("synthetic detail", "\n".join(log.output))
+            paths.prepare_data(root)
+            paths.prepare_data(root)
+            self.assertEqual(target.read_bytes(), b"VISUAL_CROSSING_API_KEY=synthetic-old\n")
+            self.assertFalse(legacy.exists())
+
+    def test_credential_collision_retains_all_copies(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
+            project = Path(directory)
+            root = project / "data"
+            root.mkdir()
+            with patch.object(paths, "PROJECT_ROOT", project):
+                canonical = paths.credential_path(root)
+                canonical.parent.mkdir(parents=True)
+                inputs = (canonical, *paths.legacy_credential_paths(root))
+                for index, item in enumerate(inputs):
+                    item.write_text(f"VISUAL_CROSSING_API_KEY=synthetic-{index}", encoding="utf-8")
+                with self.assertLogs("dweather", "WARNING") as log:
+                    paths.prepare_data(root)
+                for index, item in enumerate(inputs):
+                    self.assertEqual(item.read_text(encoding="utf-8"), f"VISUAL_CROSSING_API_KEY=synthetic-{index}")
+                    self.assertIn(str(item), "\n".join(log.output))
+                self.assertNotIn("synthetic-", "\n".join(log.output))
+
+    def test_credential_hard_link_is_ignored(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            external = root / "external"
+            external.write_bytes(b"fixture")
+            os.link(external, root / ".env")
+            with self.assertLogs("dweather", "WARNING"):
+                paths.prepare_data(root)
+            self.assertFalse(paths.credential_path(root).exists())
+            self.assertEqual(external.read_bytes(), b"fixture")
+
+    def test_override_directory_indirection_cannot_read_or_migrate_credentials(self):
+        with TemporaryDirectory() as directory:
+            project = Path(directory)
+            checkout_config = project / "config"
+            checkout_config.mkdir()
+            (checkout_config / ".env").write_bytes(b"fixture")
+            alias = project / "redirected"
+            if os.name == "nt":
+                subprocess.run(
+                    ["cmd.exe", "/d", "/c", "mklink", "/J", str(alias), str(checkout_config)],
+                    check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            else:
+                alias.symlink_to(checkout_config, target_is_directory=True)
+            with patch.dict(os.environ, {"DWEATHER_DATA_DIR": str(alias)}):
+                self.assertEqual(paths.data_root(), alias)
+                with self.assertLogs("dweather", "WARNING"):
+                    paths.prepare_credentials(paths.data_root())
+                with self.assertRaisesRegex(OSError, "filesystem indirection"):
+                    paths.credential_stamp(paths.credential_path(paths.data_root()))
+            self.assertFalse((checkout_config / "secrets").exists())
+            self.assertEqual((checkout_config / ".env").read_bytes(), b"fixture")
 
 
 if __name__ == "__main__":

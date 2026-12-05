@@ -12,12 +12,13 @@ The companion package must be signed with a certificate trusted on the target PC
 
 Install dependencies with `uv sync --group dev`, run `uv run python -m dweather.server`,
 and open http://127.0.0.1:8766. Enter the Visual Crossing key on the welcome screen or in
-Settings; it is saved to `config/.env` and takes effect immediately. Alternatively, copy
-`config/.env.example` to `config/.env` and set `VISUAL_CROSSING_API_KEY` there before starting. The
+Settings. It is saved to `config/secrets/.env` and takes effect immediately. Alternatively, create
+`config/secrets/`, copy `config/.env.example` to `config/secrets/.env`, and set
+`VISUAL_CROSSING_API_KEY` there before starting. The
 server listens on IPv4 and accepts loopback and private LAN clients without a login. The launcher
 prints discovered LAN URLs. Anyone on a reachable trusted LAN can view data and change settings,
 cities, and the stored API key. Firewall rules may need to allow the selected port on private
-networks. Restart it after changing the file or environment externally.
+networks. Restart the service after changing the file externally.
 
 On Windows, `start.bat`, `stop.bat`, and `restart.bat` manage a background server for
 the localhost dashboard. `uv run python -m dweather.server` also works, and `stop.bat`
@@ -27,10 +28,10 @@ the default 8766; use the same value for each control command. If the port is oc
 another service, startup fails rather than stopping it. An instance launched through
 external `uvicorn` instead of `dweather.server` is not managed by these scripts.
 
-The `config/.env` file is ignored by Git, but the key is stored there as plain text and can be read
-by anyone with access to the file. A non-empty file key takes precedence over the process environment;
-restart the server after changing the file. The key is not stored in the JSON
-configuration or cache. Weather data displayed in the UI credits
+Git ignores `config/secrets/`. The credential file is plain text, so limit access to its directory.
+The server reads the provider key from that file into memory. An inherited
+`VISUAL_CROSSING_API_KEY` is ignored and excluded from child processes.
+Weather data displayed in the UI credits
 [Visual Crossing Weather](https://www.visualcrossing.com/).
 
 When dWeather is reachable over the LAN, trusted LAN clients can use Settings to
@@ -53,14 +54,45 @@ address, but not the Visual Crossing key. Its first listed place is used as a di
 name and may not be the only community served by the ZIP. If the lookup fails, the
 provider's original address is retained; weather coordinates still come from Visual Crossing.
 The sidebar shows saved cached readings without requesting other cities' forecasts.
-Settings and the API key live in `config/`. Cache, dismissed notices, notification
-state, control files, and logs live in `data/`. An explicit `DWEATHER_DATA_DIR`
-keeps settings and the API key directly in the selected directory, with logs below `logs/`.
+Settings live in `config/config.json`. Cache, dismissed notices, notification state, control files,
+and logs live in `data/`. With `DWEATHER_DATA_DIR`, the selected root contains
+`config.json`, `secrets/.env`, and `logs/`. That instance considers legacy credentials only
+under the selected root. Layouts always come from the checkout. Put personal JSON or JSONC
+profiles in `config/layouts/personal/`. A personal profile shadows a shipped profile with the
+same filename in `config/layouts/`.
+
+The credential migration checks the active credential file and all applicable older `.env`
+paths. If it finds different contents, it leaves the files in place and logs their paths so the
+operator can resolve the conflict. A failed move is retried on startup. When older copies
+match byte for byte, the migration uses the newest storage location and leaves other copies
+for the operator to remove after verification.
+
 On the first startup after upgrading, dWeather moves eligible files to unused destinations.
 It prefers the current `data/` copy. Matching root copies are removed and older versions
 with different contents move to the ignored `data/legacy-root/`. Files blocked by another
 process are retried on startup. Existing browser dismissals are imported into server-side state the first time
 that browser opens the updated app. Dismissals can be restored from the controls beside the city name.
+
+### Settings file
+
+`config/example.config.json` is a minimal version 1 file. Omitted fields use the defaults below.
+Temperature and related measurements follow `units`, which accepts `imperial` or `metric`.
+Saved city IDs identify entries in the city list using their coordinates. An empty list
+and null IDs leave the home and selected city unset.
+
+| Field | Default and accepted values |
+| --- | --- |
+| `units` | `imperial` or `metric` |
+| `theme` | `system`, `light` or `dark` |
+| `clock_format` | `system`, `12h` or `24h` |
+| `weather_background` | `cards`, `off` or `page` |
+| `show_warnings`, `tile_backdrop`, `tile_alerts` | Boolean, default `true` |
+| `warning_notifications`, `background_refresh`, `start_on_login` | Boolean, default `false` |
+| `ignore_warning_words` | Array of strings, default empty |
+| `refresh_minutes` | 60 minutes, integer from 15 to 1440 |
+| `idle_shutdown_minutes` | 60 minutes, integer from 5 to 1440 or 0 to disable |
+| `auto_dismiss_seconds` | 60 seconds, integer from 0 to 3600 |
+| `hidden_notice_seconds` | 0 seconds, integer from 0 to 604800 |
 
 Background refresh and warning notifications run only while the local service is running.
 The managed service defaults to exiting after 60 minutes without an ordinary HTTP request when both

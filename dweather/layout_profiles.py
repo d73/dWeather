@@ -152,34 +152,55 @@ def finite_number(parse):
     return parse_number
 
 
-def read_profile(path):
-    source = path.read_text(encoding="utf-8-sig")
+def parse_profile(source, *, object_pairs_hook=None):
     source = JSONC_TOKEN.sub(lambda match: match[0] if match[0].startswith('"') else " ", source)
     source = TRAILING_COMMA.sub(lambda match: match[0] if match[0].startswith('"') else "", source)
     profile = json.loads(
         source, parse_constant=invalid_constant, parse_float=finite_number(float), parse_int=finite_number(int),
+        object_pairs_hook=object_pairs_hook,
     )
     # Reject text that cannot be sent as UTF-8, including lone surrogate escapes.
     json.dumps(profile, ensure_ascii=False, allow_nan=False).encode("utf-8")
     return validate_profile(profile)
 
 
-def discover_profiles(directory: Path) -> list[dict]:
-    """Return valid profiles in filename order, keeping the first exact name."""
+def read_profile(path):
+    return parse_profile(path.read_text(encoding="utf-8-sig"))
+
+
+def filename_order(path):
+    return path.name.casefold(), path.name
+
+
+def profile_files(directory):
+    """List regular candidate files before interpreting any profile contents."""
     try:
-        files = sorted(directory.iterdir(), key=lambda path: (path.name.casefold(), path.name))
+        if directory.is_symlink() or directory.is_junction():
+            LOG.warning("Ignoring redirected layout directory %s", directory)
+            return []
+        files = sorted(directory.iterdir(), key=filename_order)
     except FileNotFoundError:
         return []
     except OSError as exc:
         LOG.warning("Cannot read layout directory %s: %s", directory, exc)
         return []
-    profiles = {}
+    candidates = []
     for path in files:
         if path.suffix.lower() not in {".json", ".jsonc"}:
             continue
         try:
             if path.is_symlink() or not path.is_file():
                 continue
+            candidates.append(path)
+        except OSError as exc:
+            LOG.warning("Ignoring layout %s: %s", path.name, exc)
+    return candidates
+
+
+def load_profiles(files):
+    profiles = {}
+    for path in files:
+        try:
             profile = read_profile(path)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
             LOG.warning("Ignoring layout %s: %s", path.name, exc)
@@ -190,3 +211,21 @@ def discover_profiles(directory: Path) -> list[dict]:
             continue
         profiles[name] = (path.name, profile)
     return [profile for _, profile in profiles.values()]
+
+
+def discover_profiles(directory: Path) -> list[dict]:
+    """Return valid profiles in filename order, keeping the first exact name."""
+    return load_profiles(profile_files(directory))
+
+
+def discover_project_profiles(project_root: Path) -> list[dict]:
+    """Overlay project-relative personal basenames before loading profiles."""
+    shipped = project_root / "config" / "layouts"
+    for directory in (shipped.parent, shipped):
+        if directory.is_symlink() or directory.is_junction():
+            LOG.warning("Ignoring redirected layout directory %s", directory)
+            return []
+    personal = profile_files(shipped / "personal")
+    shadows = {path.name.casefold() for path in personal}
+    effective = [path for path in profile_files(shipped) if path.name.casefold() not in shadows]
+    return load_profiles(sorted(effective + personal, key=filename_order))

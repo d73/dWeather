@@ -186,13 +186,13 @@
           <div class="settings-row">
             <div class="row-label">
               <label for="layout-profile">Layout</label>
-              <svg class="layout-profile-icon" viewBox="0 0 24 24" aria-hidden="true"><title>Read-only layout profiles loaded from the layouts folder</title><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m0-8h12"/></svg>
+              <svg class="layout-profile-icon" viewBox="0 0 24 24" aria-hidden="true"><title>Layout profiles load from config/layouts/ and config/layouts/personal/</title><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m0-8h12"/></svg>
               <small>Dashboard layout (saved in this browser)</small>
             </div>
             <div class="layout-profile-control">
               <select id="layout-profile" aria-describedby="layout-profile-status" disabled><option>Automatic (built-in)</option></select>
               <small><span id="layout-profile-status" aria-live="polite">No usable profiles · using built-in</span>
-                <svg id="layout-profile-info" class="layout-profile-icon" viewBox="0 0 24 24" aria-hidden="true"><title>Add a valid JSONC profile to layouts/ to enable switching</title><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/></svg>
+                <svg id="layout-profile-info" class="layout-profile-icon" viewBox="0 0 24 24" aria-hidden="true"><title>Add a valid JSONC profile to config/layouts/personal/ to enable switching</title><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/></svg>
               </small>
               <span id="layout-profile-announcement" class="sr" aria-live="polite"></span>
             </div>
