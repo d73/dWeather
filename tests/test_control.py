@@ -11,6 +11,23 @@ from dweather import control
 
 
 class ControlTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows managed child")
+    def test_start_drops_inherited_provider_key_from_hidden_child(self):
+        with (
+            patch.dict(os.environ, {"VISUAL_CROSSING_API_KEY": "synthetic-inherited"}),
+            patch.object(Path, "is_file", return_value=True),
+            patch.object(control, "listening", return_value=False),
+            patch.object(control, "control_request", return_value=True),
+            patch.object(control, "print_addresses"),
+            patch.object(control.subprocess, "Popen") as popen,
+        ):
+            control.start(8767)
+            child = popen.call_args.kwargs
+            self.assertNotIn("VISUAL_CROSSING_API_KEY", child["env"])
+            self.assertEqual(child["env"]["DWEATHER_PORT"], "8767")
+            self.assertTrue(child["creationflags"] & control.subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(os.environ["VISUAL_CROSSING_API_KEY"], "synthetic-inherited")
+
     def test_lan_probes_overlap_with_bounded_workers_and_preserve_order(self):
         addresses = [f"10.0.0.{index}" for index in range(1, 7)]
         first_batch = Barrier(4, timeout=5)

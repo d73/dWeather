@@ -45,14 +45,14 @@ def failure_delay(consecutive_failures: int) -> int:
     return 120 if consecutive_failures <= 1 else 600
 
 
-def refresh_once(root: Path, cache: Cache) -> str | None:
+def refresh_once(root: Path, cache: Cache, api_key: str = "") -> str | None:
     config = load_config(config_root(root) / "config.json")
     if not (config.background_refresh or config.warning_notifications):
         return None
     city = next((c for c in config.cities if c.id == config.home_city), None)
     if city is None:
         return None
-    result = cached_timeline(city, config.units, cache, ttl_seconds=config.weather_ttl_seconds)
+    result = cached_timeline(city, config.units, cache, api_key=api_key, ttl_seconds=config.weather_ttl_seconds)
     if result.stale:
         return background_refresh_code(result.error)
     # A stale forecast must not generate new warnings.
@@ -63,10 +63,11 @@ def refresh_once(root: Path, cache: Cache) -> str | None:
 
 
 class Worker:
-    def __init__(self, root: Path, cache: Cache, on_cycle=None, *, mutex_name: str = WORKER_MUTEX):
+    def __init__(self, root: Path, cache: Cache, on_cycle=None, *, mutex_name: str = WORKER_MUTEX, credential_key=None):
         self.root, self.cache = root, cache
         self.on_cycle = on_cycle
         self.mutex_name = mutex_name
+        self.credential_key = credential_key
         self.error: str | None = None
         self.error_code: str | None = None
         self.stop_event = threading.Event()
@@ -105,7 +106,8 @@ class Worker:
             while not self.stop_event.is_set():
                 delay = 30
                 try:
-                    issue = refresh_once(self.root, self.cache)
+                    key = self.credential_key() if self.credential_key is not None else ""
+                    issue = refresh_once(self.root, self.cache, key)
                     self.error = issue
                     if self.on_cycle:
                         self.on_cycle()

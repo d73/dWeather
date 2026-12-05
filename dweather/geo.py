@@ -118,9 +118,9 @@ def guess_city(*, fetch=fetch_json) -> City | None:
         return None
 
 
-def resolve_city(query: str, *, fetch=fetch_json, zip_fetch=fetch_zip) -> City:
+def resolve_city(query: str, *, api_key: str = "", fetch=fetch_json, zip_fetch=fetch_zip) -> City:
     """Resolve one entered location through Visual Crossing; not an autocomplete service."""
-    data = timeline(query, fetch=fetch, resolve_only=True)
+    data = timeline(query, api_key=api_key, fetch=fetch, resolve_only=True)
     name = str(data.get("resolvedAddress") or data.get("address") or query)
     match = re.fullmatch(r"\s*(\d{5})(?:-\d{4})?\s*", query)
     if match and re.match(r"^\d{5}(?:-\d{4})?(?:\s*,|\s*$)", name):

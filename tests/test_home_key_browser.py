@@ -45,12 +45,14 @@ class HomeAndKeyBrowserTests(unittest.TestCase):
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
             test_key = "test-key-for-ui-reveal"
+            (root / "secrets").mkdir()
+            (root / "secrets" / ".env").write_text(f"VISUAL_CROSSING_API_KEY={test_key}\n", encoding="utf-8")
             env = {
                 **os.environ,
                 "DWEATHER_DATA_DIR": str(root),
                 "DWEATHER_PORT": str(port),
-                "VISUAL_CROSSING_API_KEY": test_key,
             }
+            env.pop("VISUAL_CROSSING_API_KEY", None)
             process = subprocess.Popen(
                 browser_server_command(),
                 cwd=project,

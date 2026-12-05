@@ -2,6 +2,10 @@
 
 import logging
 import os
+import shutil
+import stat
+import tempfile
+from contextlib import contextmanager
 from itertools import count
 from pathlib import Path
 
@@ -10,6 +14,8 @@ from dweather.fsutil import atomic_write, file_stamp
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LOG = logging.getLogger("dweather")
 MIGRATION_MARKER = ".root-layout-migrated"
+PROVIDER_KEY_NAME = "VISUAL_CROSSING_API_KEY"
+_CREDENTIAL_MIGRATION_MARKER = ".credential-migrated"
 
 
 def data_root() -> Path:
@@ -30,6 +36,118 @@ def _uses_project_layout(root: Path) -> bool:
 
 def config_root(root: Path) -> Path:
     return PROJECT_ROOT / "config" if _uses_project_layout(root) else root
+
+
+def credential_path(root: Path) -> Path:
+    return config_root(root) / "secrets" / ".env"
+
+
+def child_environment() -> dict[str, str]:
+    return {name: value for name, value in os.environ.items() if name.upper() != PROVIDER_KEY_NAME}
+
+
+def credential_stamp(path: Path):
+    """Inspect a credential file without accepting links or Windows reparse points."""
+    for candidate in (*reversed(path.parents), path):
+        try:
+            info = candidate.lstat()
+        except FileNotFoundError:
+            return None
+        if stat.S_ISLNK(info.st_mode) or (
+            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise OSError("Credential paths cannot use filesystem indirection")
+        if candidate == path:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise OSError("Credential path must be a regular file with one link")
+            return file_stamp(info)
+        if not stat.S_ISDIR(info.st_mode):
+            raise OSError("Credential parent must be a directory")
+
+
+@contextmanager
+def credential_write_lock(path: Path):
+    """Coordinate startup migration and key saves across dWeather instances."""
+    lock_path = path.with_name(".credentials.lock")
+    credential_stamp(lock_path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    credential_stamp(lock_path)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(lock_path, flags, 0o600), "r+b") as lock:
+        credential_stamp(lock_path)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def legacy_credential_paths(root: Path) -> tuple[Path, ...]:
+    if _uses_project_layout(root):
+        return config_root(root) / ".env", root / ".env", PROJECT_ROOT / ".env"
+    return (root / ".env",)
+
+
+def prepare_credentials(root: Path) -> None:
+    """Move a legacy key independently of the older root-layout migration."""
+    target = credential_path(root)
+    legacy = legacy_credential_paths(root)
+    try:
+        if not any(credential_stamp(path) is not None for path in legacy):
+            return
+        with credential_write_lock(target):
+            stamps = {path: credential_stamp(path) for path in (target, *legacy)}
+            marker = target.with_name(_CREDENTIAL_MIGRATION_MARKER)
+            migrated = credential_stamp(marker) is not None
+            existing = [path for path, stamp in stamps.items() if stamp is not None]
+            if not existing:
+                return
+            first, *rest = existing
+            if any(not _same_contents(first, other) for other in rest):
+                LOG.warning("storage.credentials_conflict paths=%s", ", ".join(map(str, existing)))
+                return
+            if any(credential_stamp(path) != stamp for path, stamp in stamps.items()):
+                raise OSError("Credential file changed during migration")
+            if first != target:
+                if migrated:
+                    LOG.warning("storage.credentials_legacy_after_migration path=%s", target)
+                    return
+                if not _publish_legacy_credential(first, target, stamps[first]):
+                    raise OSError("Credential destination changed during migration")
+                LOG.info("storage.migrated source=%s destination=%s", first, target)
+            if not migrated:
+                atomic_write(marker, "1\n")
+            if rest:
+                LOG.info("storage.credentials_duplicate paths=%s", ", ".join(map(str, rest)))
+    except OSError:
+        LOG.warning("storage.credentials_migration_deferred path=%s", target)
+
+
+def _publish_legacy_credential(source: Path, target: Path, stamp: tuple[int, ...]) -> bool:
+    if os.name == "nt":
+        return _move_file(source, target)
+    # Publish a private copy so permissive legacy file modes are not carried forward.
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=".credentials-")
+    pending = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as staged, source.open("rb") as original:
+            if file_stamp(os.fstat(original.fileno())) != stamp:
+                return False
+            shutil.copyfileobj(original, staged)
+            staged.flush()
+            os.fsync(staged.fileno())
+        if credential_stamp(source) != stamp:
+            return False
+        os.link(pending, target)
+    finally:
+        pending.unlink(missing_ok=True)
+    if credential_stamp(source) == stamp:
+        source.unlink()
+    return True
 
 
 def logs_root(root: Path) -> Path:
@@ -163,6 +281,7 @@ def prepare_data(root: Path) -> None:
     for directory in (logs, config):
         directory.mkdir(parents=True, exist_ok=True)
 
+    prepare_credentials(root)
     marker = root / MIGRATION_MARKER
     if marker.exists():
         return
@@ -172,7 +291,7 @@ def prepare_data(root: Path) -> None:
     paths = {"dweather.log": logs / "dweather.log"}
     use_project_layout = _uses_project_layout(root)
     if use_project_layout:
-        paths.update({name: config / name for name in (".env", "config.json")})
+        paths["config.json"] = config / "config.json"
         for directory in (root, PROJECT_ROOT):
             for pattern in ("config.json.bad*", "config.json.premigration*"):
                 paths.update({item.name: config / item.name for item in directory.glob(pattern)})

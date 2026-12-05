@@ -20,9 +20,11 @@ def test_missing_prototype_is_a_nonfatal_failure():
 def test_weather_payload_is_sent_as_input_without_visible_window():
     payload = b'{"city":"test"}\n'
     with (patch.object(tile_transport, "build_message", return_value=payload),
+          patch.dict(os.environ, {"VISUAL_CROSSING_API_KEY": "synthetic-inherited"}),
           patch.object(tile_transport.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run):
         assert tile_transport.send_update({}) is True
     assert run.call_args.kwargs["input"] == payload
+    assert "VISUAL_CROSSING_API_KEY" not in run.call_args.kwargs["env"]
     assert run.call_args.kwargs["creationflags"] == subprocess.CREATE_NO_WINDOW
     assert "test" not in run.call_args.args[0][-1]
 

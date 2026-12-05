@@ -423,7 +423,7 @@ function keyControl(prefix) {
     "label",
     null,
     null,
-    "Stored locally in .env (never in config.json)",
+    "Stored in config/secrets/.env, or secrets/.env under DWEATHER_DATA_DIR",
   );
   label.htmlFor = `${prefix}-key`;
   label.textContent = "Visual Crossing API key";
