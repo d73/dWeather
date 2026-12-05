@@ -187,14 +187,14 @@ def rehearse(settings, default_layout, derek_layout, archive, restore, *, review
     allowed.update(FIELDS)
     allowed.update(PRESENTATIONS)
     allowed.update(field for fields in FIELDS.values() for field in fields)
-    files = {Path("config.json"): sanitized}
+    files = {Path("config", "config.json"): sanitized}
     for name, source in zip(LAYOUTS, (default_layout, derek_layout), strict=True):
         content = read_local(source)
         screen_layout(content, allowed, places, name)
-        files[Path("layouts", "personal", name)] = content
+        files[Path("config", "layouts", "personal", name)] = content
     publish_new_directory(archive, files)
-    restored = {Path("config") / path: read_local(archive / path) for path in files}
-    if restored != {Path("config") / path: content for path, content in files.items()}:
+    restored = {path: read_local(archive / path) for path in files}
+    if restored != files:
         raise ValueError("Archive bytes changed before restore")
     publish_new_directory(restore, restored)
 
@@ -204,7 +204,7 @@ def main():
     parser.add_argument("--settings", type=Path, required=True, help="Disposable copy of v1 settings")
     parser.add_argument("--default-layout", type=Path, required=True, help="Disposable copy of the personal default")
     parser.add_argument("--derek-layout", type=Path, required=True, help="Disposable copy of derek.json")
-    parser.add_argument("--archive", type=Path, required=True, help="New disposable directory for the archive")
+    parser.add_argument("--archive", type=Path, required=True, help="New dweather subdirectory in a disposable archive")
     parser.add_argument("--restore", type=Path, required=True, help="New disposable directory for the restore")
     parser.add_argument("--reviewed-text", type=Path, help="Local JSON array of individually screened strings/comments")
     args = parser.parse_args()
