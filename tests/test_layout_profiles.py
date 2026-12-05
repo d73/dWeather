@@ -1,21 +1,17 @@
 """Exercise file discovery, validation, and the bootstrap contract."""
 
 import json
-from contextlib import closing
 from copy import deepcopy
 from pathlib import Path
 
-from fastapi.testclient import TestClient
+from dweather.layout_profiles import discover_profiles, discover_project_profiles, read_profile
 
-from dweather import server
-from dweather.layout_profiles import discover_profiles, read_profile
-
-DEFAULT = Path(__file__).resolve().parents[1] / "layouts" / "default.json"
+DEFAULT = Path(__file__).resolve().parents[1] / "config" / "layouts" / "default.json"
 
 
-def test_bootstrap_returns_valid_profiles_in_filename_order(tmp_path, monkeypatch, caplog):
-    directory = tmp_path / "layouts"
-    directory.mkdir()
+def test_project_discovery_returns_valid_profiles_in_filename_order(tmp_path, caplog):
+    directory = tmp_path / "config" / "layouts"
+    directory.mkdir(parents=True)
     sample = read_profile(DEFAULT)
     first = deepcopy(sample)
     first["profile"] = "Default"
@@ -52,13 +48,7 @@ def test_bootstrap_returns_valid_profiles_in_filename_order(tmp_path, monkeypatc
     (directory / "L.json").write_text(json.dumps(wrapped), encoding="utf-8")
     (directory / "not-a-profile.txt").write_text(json.dumps(sample), encoding="utf-8")
     (directory / "not-a-file.json").mkdir()
-    monkeypatch.setattr(server, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(server, "ROOT", tmp_path)
-    monkeypatch.setattr(server, "CONFIG_PATH", tmp_path / "config.json")
-    with closing(TestClient(server.app, base_url="http://localhost", client=("127.0.0.1", 12345))) as client:
-        response = client.get("/api/bootstrap")
-    assert response.status_code == 200
-    assert response.json()["layout_profiles"] == [first, sample, presentation, nested]
+    assert discover_project_profiles(tmp_path) == [first, sample, presentation, nested]
     assert "duplicate layout 'Default' in b.json; using A.jsonc" in caplog.text
     assert "Ignoring layout D.json" in caplog.text
     for filename in ("E.json", "F.json", "G.json", "H.json", "K.json", "L.json"):
@@ -72,3 +62,26 @@ def test_missing_empty_and_unusable_layout_directories(tmp_path):
     assert discover_profiles(directory) == []
     (directory / "bad.jsonc").write_text('{"profile": null}', encoding="utf-8")
     assert discover_profiles(directory) == []
+
+
+def test_personal_profile_shadows_shipped_basename_before_validation(tmp_path, caplog):
+    shipped = tmp_path / "config" / "layouts"
+    personal = shipped / "personal"
+    shipped.mkdir(parents=True)
+    (shipped / "default.json").write_bytes(DEFAULT.read_bytes())
+    original = read_profile(DEFAULT)
+    assert discover_project_profiles(tmp_path) == [original]
+
+    personal.mkdir()
+    override = deepcopy(original)
+    override["display"]["fit_window"] = True
+    (personal / "Default.json").write_text(json.dumps(override), encoding="utf-8")
+    alternate = {**original, "profile": "derek"}
+    (personal / "derek.json").write_text(json.dumps(alternate), encoding="utf-8")
+    (shipped / "zed.json").write_text(json.dumps({**original, "profile": "derek"}), encoding="utf-8")
+    assert discover_project_profiles(tmp_path) == [override, alternate]
+    assert "duplicate layout 'derek' in zed.json; using derek.json" in caplog.text
+
+    (personal / "Default.json").write_text("{broken", encoding="utf-8")
+    assert discover_project_profiles(tmp_path) == [alternate]
+    assert "Ignoring layout Default.json" in caplog.text

@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from pathlib import Path
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from dweather import server
 from dweather.cache import Cache, CacheEntry
 from dweather.config import Config, ConfigSnapshot, ProviderCredentials, save_config
+from dweather.layout_profiles import read_profile
 from dweather.models import City
 
 
@@ -65,6 +67,21 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/settings", json={"theme": "system"}).status_code, 200)
         self.assertEqual(self.client.get("/api/config").json()["theme"], "system")
         self.assertEqual(self.client.post("/api/settings", json={"units": "bad"}).status_code, 400)
+
+    def test_bootstrap_uses_shipped_and_personal_layouts_from_project(self):
+        project = self.root / "project"
+        shipped = project / "config" / "layouts"
+        personal = shipped / "personal"
+        personal.mkdir(parents=True)
+        default = read_profile(server.PROJECT_ROOT / "config" / "layouts" / "default.json")
+        (shipped / "default.json").write_text(json.dumps(default), encoding="utf-8")
+        with patch.object(server, "PROJECT_ROOT", project):
+            self.assertEqual(self.client.get("/api/bootstrap").json()["layout_profiles"], [default])
+            override = {**default, "profile": "Personal default"}
+            alternate = {**default, "profile": "Alternate"}
+            (personal / "default.json").write_text(json.dumps(override), encoding="utf-8")
+            (personal / "other.json").write_text(json.dumps(alternate), encoding="utf-8")
+            self.assertEqual(self.client.get("/api/bootstrap").json()["layout_profiles"], [override, alternate])
 
     def test_weather_background_setting_validation_and_persistence(self):
         self.assertEqual(self.client.get("/api/bootstrap").json()["config"]["weather_background"], "cards")

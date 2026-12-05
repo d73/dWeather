@@ -1,4 +1,5 @@
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -266,6 +267,29 @@ class DataPathTests(unittest.TestCase):
                 paths.prepare_data(root)
             self.assertFalse(paths.credential_path(root).exists())
             self.assertEqual(external.read_bytes(), b"fixture")
+
+    def test_override_directory_indirection_cannot_read_or_migrate_credentials(self):
+        with TemporaryDirectory() as directory:
+            project = Path(directory)
+            checkout_config = project / "config"
+            checkout_config.mkdir()
+            (checkout_config / ".env").write_bytes(b"fixture")
+            alias = project / "redirected"
+            if os.name == "nt":
+                subprocess.run(
+                    ["cmd.exe", "/d", "/c", "mklink", "/J", str(alias), str(checkout_config)],
+                    check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            else:
+                alias.symlink_to(checkout_config, target_is_directory=True)
+            with patch.dict(os.environ, {"DWEATHER_DATA_DIR": str(alias)}):
+                self.assertEqual(paths.data_root(), alias)
+                with self.assertLogs("dweather", "WARNING"):
+                    paths.prepare_credentials(paths.data_root())
+                with self.assertRaisesRegex(OSError, "filesystem indirection"):
+                    paths.credential_stamp(paths.credential_path(paths.data_root()))
+            self.assertFalse((checkout_config / "secrets").exists())
+            self.assertEqual((checkout_config / ".env").read_bytes(), b"fixture")
 
 
 if __name__ == "__main__":

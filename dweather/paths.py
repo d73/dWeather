@@ -20,7 +20,8 @@ _CREDENTIAL_MIGRATION_MARKER = ".credential-migrated"
 
 def data_root() -> Path:
     override = os.environ.get("DWEATHER_DATA_DIR")
-    return Path(override).expanduser().resolve() if override else PROJECT_ROOT / "data"
+    # Keep the chosen path intact so credential checks can detect redirected directories.
+    return Path(os.path.abspath(Path(override).expanduser())) if override else PROJECT_ROOT / "data"
 
 
 def configured_port() -> int:
