@@ -127,8 +127,10 @@ class HomeAndKeyBrowserTests(unittest.TestCase):
                         page.wait_for_function("document.querySelector('#settings-key').placeholder === '••••••••'")
                         self.assertEqual(field.get_attribute("placeholder"), "••••••••")
                         self.assertEqual(field.evaluate("e => e.labels[0].textContent"), "Visual Crossing API key")
+                        page.locator('label[for="settings-key"]').hover()
+                        self.assertTrue(tooltip.is_visible())
                         self.assertEqual(
-                            field.evaluate("e => e.labels[0].title"),
+                            tooltip.inner_text(),
                             "Stored in config/secrets/.env, or secrets/.env under DWEATHER_DATA_DIR",
                         )
                         for light in (False, True):
