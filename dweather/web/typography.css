@@ -8,7 +8,9 @@ small { font-size: max(14px, calc(0.833333em + 2px)); }
   font-size: 14px;
 }
 .sun-sky-heading { flex-wrap: wrap; }
-/* SVG labels scale with the viewBox; this width keeps their 10-unit text >=14 px. */
+/* The chart draws at real pixel size with 14px labels; below this width it scrolls instead of crowding. */
 .bottom > .panel { min-width: 0; }
 .chart { overflow-x: auto; }
-.chart svg { min-width: 560px; }
+.chart { --chart-min-width: 560px; }
+.chart svg { min-width: var(--chart-min-width); }
+.window-fit .chart { --chart-min-width: 0px; }

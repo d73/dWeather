@@ -6,6 +6,8 @@
 section.dashboard-resizable.user-height { overflow:auto; }
 .bottom.user-height { height:var(--bottom-height); }
 .bottom.user-height > .panel { min-height:0; overflow:auto; }
+.bottom.user-height > .panel:has(> .chart) { display:flex; flex-direction:column; }
+.bottom.user-height > .panel > .chart { flex:1 1 0; height:auto; }
 .warning-resize { position:relative; height:var(--resize-handle-thickness, 4px); margin-bottom:8px; flex:none; cursor:row-resize; touch-action:none; display:none; }
 .sidebar-warnings:has(.warning-tray.is-open) > .warning-resize { display:block; }
 .warning-resize:hover, .warning-resize:focus-visible { background:var(--accent); opacity:.55; outline:none; }

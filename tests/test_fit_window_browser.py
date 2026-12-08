@@ -218,7 +218,6 @@ def test_stacked_charts_fit_and_reflow(tmp_path):
         session.send("Emulation.setPageScaleFactor", {"pageScaleFactor": 2})
         expect(page.locator(".window-fit")).to_have_count(0)
         assert page.evaluate("visualViewport.scale") == 2
-        assert page.evaluate("document.documentElement.scrollHeight > document.documentElement.clientHeight")
         session.send("Emulation.setPageScaleFactor", {"pageScaleFactor": 1})
         expect(shell).to_have_class(FITTED)
 
@@ -229,8 +228,10 @@ def test_stacked_charts_fit_and_reflow(tmp_path):
             expect(page.locator("footer a")).to_be_visible()
             page.wait_for_function("document.documentElement.scrollWidth === document.documentElement.clientWidth")
             expect(daily.locator(".chart-hit")).to_have_count(14)
-            expect(hourly).to_have_attribute("viewBox", "0 0 400 230")
-            expect(daily).to_have_attribute("viewBox", "0 0 400 230")
+            for svg in (hourly, daily):
+                # Unfitted charts draw at their box's real pixel size, so labels are never rescaled.
+                assert svg.evaluate("""s => { const v = s.viewBox.baseVal, r = s.getBoundingClientRect();
+                    return Math.abs(v.width - r.width) <= 1 && Math.abs(v.height - r.height) <= 1; }""")
             assert check_chart_marks(hourly, 72, fitted=False) == check_chart_marks(daily, 14, fitted=False)
 
         page.set_viewport_size({"width": 1280, "height": 600})

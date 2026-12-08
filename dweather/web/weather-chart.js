@@ -3,12 +3,29 @@ const weatherCharts = new WeakMap();
 
 function resizeWeatherChart(target, fitted) {
   const chart = weatherCharts.get(target);
-  if (!chart || !target.firstElementChild) return;
-  const width = fitted ? target.clientWidth : 400;
-  const height = fitted ? target.clientHeight : 230;
+  // Skip panels whose chart has since been replaced by other content (e.g. a layout switch to cards).
+  if (!chart || !(target.firstElementChild instanceof SVGSVGElement)) return;
+  // The SVG is absolutely positioned, so the container's size comes only from layout.
+  const { width, height } = chartSize(target);
   if (!width || !height || (chart.width === width && chart.height === height && chart.fitted === fitted)) return;
   Object.assign(chart, { width, height, fitted });
   drawWeatherChart(target, chart);
+}
+
+// Draw at the box's real pixel size (never narrower than --chart-min-width) so labels keep their size.
+function chartSize(target) {
+  const floor = parseFloat(getComputedStyle(target).getPropertyValue("--chart-min-width")) || 0;
+  return { width: Math.max(target.clientWidth, floor) || 400, height: target.clientHeight || 230 };
+}
+
+const chartObserver = new ResizeObserver(entries => {
+  for (const { target } of entries) resizeWeatherChart(target, target.closest(".window-fit") !== null);
+});
+const observedCharts = new WeakSet();
+function observeWeatherChart(target) {
+  if (observedCharts.has(target)) return;
+  observedCharts.add(target);
+  chartObserver.observe(target);
 }
 
 function renderChart(readings, units, fields = ["date", "high", "low", "precipitation_probability"],
@@ -29,8 +46,9 @@ function renderChart(readings, units, fields = ["date", "high", "low", "precipit
   }
   const fitted = target.closest(".window-fit") !== null && target.firstElementChild !== null;
   const chart = { readings, units, fields, hourly, series, fitted,
-    width: fitted ? target.clientWidth : 400, height: fitted ? target.clientHeight : 230 };
+    ...chartSize(target) };
   weatherCharts.set(target, chart);
+  observeWeatherChart(target);
   drawWeatherChart(target, chart);
 }
 
@@ -63,25 +81,25 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
     min = Math.floor(low / step) * step;
   }
   const span = 3 * step;
-  const left = fitted ? 56 : 48;
-  const tickX = fitted ? 42 : 38;
-  const axisLeft = fitted ? 48 : 44;
-  const right = width - (fitted ? 36 : 20);
+  const left = 56;
+  const tickX = 42;
+  const axisLeft = 48;
+  const right = width - 36;
   const axisRight = right + 8;
   const baselineY = height - 30;
-  const rainHeight = fitted ? Math.min(30, height * 0.16) : 30;
-  const plotTop = fitted ? 27 : 20;
-  const plotBottom = fitted ? baselineY - rainHeight - 10 : 135;
+  const rainHeight = Math.min(30, height * 0.16);
+  const plotTop = 27;
+  const plotBottom = baselineY - rainHeight - 10;
   const spacing = (right - left) / Math.max(1, readings.length - 1);
   const x = i => left + i * spacing;
   const y = value => plotBottom - ((value - min) * (plotBottom - plotTop)) / span;
   const hitRadius = Math.min(18, spacing / 2);
   const rainWidth = Math.min(10, spacing * 0.8);
   const timeLabels = [];
-  const axisFontSize = fitted ? "14" : "10";
+  const axisFontSize = "14";
   const unit = document.createElementNS(ns, "text");
   unit.setAttribute("x", tickX);
-  unit.setAttribute("y", fitted ? "13" : "11");
+  unit.setAttribute("y", "13");
   unit.setAttribute("text-anchor", "end");
   unit.setAttribute("fill", "currentColor");
   unit.setAttribute("font-size", axisFontSize);

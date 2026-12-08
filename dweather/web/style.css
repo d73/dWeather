@@ -257,10 +257,10 @@ a {
   background: var(--warning-bg);
   color: var(--on-art);
 }
-.chart svg {
-  width: 100%;
-  height: auto;
-}
+/* The chart fills a layout-sized box; the SVG adds no intrinsic size, so it can't grow its pane. */
+.chart { position: relative; height: 230px; min-height: 120px; min-width: 0; overflow: hidden; }
+.chart:empty { height: auto; min-height: 0; }
+.chart svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .city-choice-list {
   display: grid;
   gap: 0.4rem;
@@ -864,7 +864,7 @@ body.light.weather-page {
 .hero-weather { gap: clamp(16px, 2.8cqi, 36px); min-width: 0; }
 .big-icon { display: inline-flex; flex: none; width: 62px; height: 62px; }
 .hero-weather-svg { width: 100%; height: 100%; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.hero strong { font-size: clamp(36px, 4vw, 54px); line-height: 1; white-space: nowrap; }
+.hero strong { font-size: clamp(36px, 4cqi, 54px); line-height: 1; white-space: nowrap; }
 .hero-description { min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap:anywhere; }
 .hero-city-name { font-size: 20px; margin: 0 0 2px; overflow-wrap: anywhere; }
 #condition { color: var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -907,7 +907,7 @@ body.light .hero:not(.weather-art) .hero-low { color: #006a94; }
 /* Intrinsic chart floors are used during measurement and when allocating fitted rows. */
 .window-fit .layout-profile-stack, .window-fit .layout-profile-row { align-items:start; }
 .window-fit .chart:has(svg) { height:136px; }
-.window-fit .chart svg { display:block; min-width:0; height:100%; }
+.window-fit .chart svg { min-width:0; }
 .window-fit .chart-hit:focus-visible { fill:color-mix(in srgb, var(--accent) 12%, transparent); }
 .window-fit-profile #city-sidebar { overflow:auto; }
 .window-fit-profile main > footer { grid-row:2; }
