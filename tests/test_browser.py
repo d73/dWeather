@@ -455,43 +455,44 @@ class BrowserTests(unittest.TestCase):
                         self.assertEqual(selections, [2, 1])
                         page.unroute("**/api/city-search", mock_search)
                         page.unroute("**/api/cities/choose", mock_choice)
-                        colors = page.evaluate("""() => {
-                            const values = [0, 19, 20, 49, 50, 74, 75, 100];
+                        marks = page.evaluate("""() => {
+                            const values = [0, 25, 50, 100];
                             renderChart(values.map((value, i) => ({
                                 date: `2026-11-${String(20 + i).padStart(2, '0')}`,
                                 high: 70, low: 50, precipitation_probability: value
                             })), 'imperial');
-                            return [...document.querySelectorAll('.chart-precipitation-bar')]
-                                .map(bar => [bar.getAttribute('fill'), bar.getAttribute('stroke')]);
+                            const svg = document.querySelector('#chart svg');
+                            const grid = [...svg.querySelectorAll('line[stroke-dasharray="3 3"]')]
+                                .map(l => l.y1.baseVal.value);
+                            return {
+                                points: [...svg.querySelector('.chart-line-precipitation_probability').points].map(p => p.y),
+                                top: Math.min(...grid), bottom: Math.max(...grid),
+                                ticks: [...svg.querySelectorAll('.chart-precipitation-tick')].map(t => t.textContent),
+                            };
                         }""")
-                        self.assertEqual(colors, [
-                            ['#93c5fd', None], ['#93c5fd', None], ['#60a5fa', None], ['#60a5fa', None],
-                            ['#3b82f6', None], ['#3b82f6', None], ['#1d4ed8', None], ['#1d4ed8', None],
-                        ])
-                        self.assertEqual(float(page.locator('.chart-temperature-tick').last.get_attribute('y')), 139)
+                        span = marks["bottom"] - marks["top"]
+                        for y, value in zip(marks["points"], [0, 25, 50, 100], strict=True):
+                            self.assertAlmostEqual(y, marks["bottom"] - span * value / 100, delta=0.01)
+                        self.assertEqual(marks["ticks"], ["100%", "67%", "33%", "0%"])
                         unit_box = page.locator('.chart-temperature-unit').bounding_box()
                         top_tick_box = page.locator('.chart-temperature-tick').first.bounding_box()
                         self.assertLessEqual(unit_box['y'] + unit_box['height'], top_tick_box['y'])
-                        self.assertEqual(float(page.locator('.chart-precipitation-bar').last.get_attribute('y')), 170)
-                        page.evaluate("document.body.classList.remove('light')")
-                        self.assertEqual(page.locator('.chart-precipitation-bar').last.evaluate("el => getComputedStyle(el).fill"), "rgb(29, 78, 216)")
-                        page.evaluate("document.body.classList.add('light')")
-                        self.assertEqual(page.locator('.chart-precipitation-bar').last.evaluate("el => getComputedStyle(el).fill"), "rgb(29, 78, 216)")
                         page.reload(wait_until="networkidle")
                         hits = page.locator(".chart-hit")
                         self.assertEqual(hits.count(), 2)
                         self.assertEqual(
                             page.locator(".chart-temperature-tick").all_text_contents(), ["80°", "70°", "60°", "50°"]
                         )
-                        self.assertEqual(page.locator(".chart-legend").inner_text().strip(), "● High ● Low")
+                        self.assertEqual(page.locator(".chart-legend").inner_text().strip(), "● High ● Low ● Precip")
                         rain = page.locator('svg [aria-label="Precipitation probability (%)"]')
                         self.assertEqual(rain.locator('text').count(), 0)
-                        alignment = rain.evaluate("""el => {
+                        placement = rain.evaluate("""el => {
                             const drop = el.getBoundingClientRect();
-                            const svg = el.ownerSVGElement.getBoundingClientRect();
-                            return [drop.y + drop.height / 2, svg.y + svg.height * 185 / 230];
+                            const tick = el.ownerSVGElement.querySelector('.chart-precipitation-tick').getBoundingClientRect();
+                            return {above: drop.bottom <= tick.top, left: Math.abs(drop.left - tick.left)};
                         }""")
-                        self.assertAlmostEqual(*alignment, delta=1)
+                        self.assertTrue(placement["above"])
+                        self.assertLessEqual(placement["left"], 1)
                         rain.focus()
                         self.assertEqual(page.locator(".instant-tip").inner_text(), "Precipitation probability (%)")
                         self.assertTrue(page.locator(".instant-tip").is_visible())

@@ -131,11 +131,10 @@ def test_stacked_charts_fit_and_reflow(tmp_path):
 
         def check_chart_marks(chart, count, fitted):
             marks = chart.evaluate("""svg => {
-                const bars = [...svg.querySelectorAll(".chart-precipitation-bar")].map(rect => ({
-                    x: rect.x.baseVal.value, width: rect.width.baseVal.value,
-                    height: rect.height.baseVal.value, radius: rect.rx.baseVal.value,
-                    bottom: rect.y.baseVal.value + rect.height.baseVal.value,
-                }));
+                const line = svg.querySelector(".chart-line-precipitation_probability");
+                const points = [...line.points].map(p => ({x: p.x, y: p.y}));
+                const grid = [...svg.querySelectorAll('line[stroke-dasharray="3 3"]')].map(l => l.y1.baseVal.value);
+                const scale = {top: Math.min(...grid), bottom: Math.max(...grid)};
                 const labels = [...svg.querySelectorAll(".chart-time-label")].map(label => {
                     const box = label.getBBox();
                     return {text: label.textContent, left: box.x, right: box.x + box.width};
@@ -145,18 +144,17 @@ def test_stacked_charts_fit_and_reflow(tmp_path):
                         const box = label.getBBox();
                         return {left: box.x, top: box.y, bottom: box.y + box.height};
                     });
-                return {bars, labels, axis};
+                return {points, scale, labels, axis};
             }""")
-            bars, labels, axis = marks["bars"], marks["labels"], marks["axis"]
-            assert len(bars) == count
-            full_height = bars[4]["height"]
+            points, scale, labels, axis = marks["points"], marks["scale"], marks["labels"], marks["axis"]
+            assert len(points) == count
+            # Precipitation shares the temperature grid: lowest gridline is 0%, highest is 100%.
+            full_height = scale["bottom"] - scale["top"]
             assert full_height > 0
-            for index, bar in enumerate(bars):
+            for index, point in enumerate(points):
                 probability = probabilities[index % len(probabilities)]
-                assert bar["height"] == pytest.approx(full_height * (probability / 100), abs=0.001)
-                assert bar["bottom"] == pytest.approx(bars[0]["bottom"], abs=0.001)
-                assert bar["radius"] <= min(bar["height"], bar["width"]) / 6 + 0.001
-            assert all(left["x"] + left["width"] < right["x"] for left, right in zip(bars[:-1], bars[1:], strict=True))
+                assert point["y"] == pytest.approx(scale["bottom"] - full_height * probability / 100, abs=0.001)
+            assert all(left["x"] < right["x"] for left, right in zip(points[:-1], points[1:], strict=True))
             assert len(labels) > 1
             assert all(left["right"] + 3 < right["left"] for left, right in zip(labels[:-1], labels[1:], strict=True))
             if count == 72:
@@ -191,9 +189,9 @@ def test_stacked_charts_fit_and_reflow(tmp_path):
                     svg.parentElement.scrollWidth === svg.parentElement.clientWidth
                 """)
                 assert chart.locator(".chart-temperature-tick").first.get_attribute("font-size") == "14"
-            hourly_scale = check_chart_marks(hourly, 72, fitted=True)
-            daily_scale = check_chart_marks(daily, 14, fitted=True)
-            assert hourly_scale == pytest.approx(daily_scale, abs=1.0)
+            # Each chart's precipitation scale spans its own plot, so fitted heights may differ.
+            check_chart_marks(hourly, 72, fitted=True)
+            check_chart_marks(daily, 14, fitted=True)
 
         hourly.locator('[tabindex="0"]').focus()
         page.keyboard.press("End")

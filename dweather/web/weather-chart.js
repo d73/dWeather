@@ -84,17 +84,18 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
   const left = 56;
   const tickX = 42;
   const axisLeft = 48;
-  const right = width - 36;
+  const precip = has("precipitation_probability");
+  // Precipitation shares the temperature grid: lowest gridline = 0%, highest = 100%.
+  const right = width - (precip ? 60 : 36);
   const axisRight = right + 8;
-  const baselineY = height - 30;
-  const rainHeight = Math.min(30, height * 0.16);
   const plotTop = 27;
-  const plotBottom = baselineY - rainHeight - 10;
+  const plotBottom = height - 40;
   const spacing = (right - left) / Math.max(1, readings.length - 1);
   const x = i => left + i * spacing;
   const y = value => plotBottom - ((value - min) * (plotBottom - plotTop)) / span;
   const hitRadius = Math.min(18, spacing / 2);
-  const rainWidth = Math.min(10, spacing * 0.8);
+  const py = percent => plotBottom - (Math.max(0, Math.min(100, percent)) * (plotBottom - plotTop)) / 100;
+  const precipColor = "var(--chart-precip)";
   const timeLabels = [];
   const axisFontSize = "14";
   const unit = document.createElementNS(ns, "text");
@@ -106,7 +107,7 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
   unit.setAttribute("class", "chart-temperature-unit");
   unit.textContent = units === "metric" ? "°C" : "°F";
   if (series.length) svg.append(unit);
-  for (let i = 3; series.length && i >= 0; i--) {
+  for (let i = 3; (series.length || precip) && i >= 0; i--) {
     const value = min + i * step,
       grid = document.createElementNS(ns, "line"),
       label = document.createElementNS(ns, "text");
@@ -125,35 +126,43 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
     label.setAttribute("font-size", axisFontSize);
     label.setAttribute("class", "chart-temperature-tick");
     label.textContent = `${Number(value.toFixed(2))}°`;
-    svg.append(label);
+    if (series.length) svg.append(label);
+    if (precip) {
+      const percent = document.createElementNS(ns, "text");
+      percent.setAttribute("x", axisRight + 4);
+      percent.setAttribute("y", String(y(value) + (i === 3 ? 6 : 4)));
+      percent.setAttribute("text-anchor", "start");
+      percent.setAttribute("fill", "currentColor");
+      percent.setAttribute("font-size", axisFontSize);
+      percent.setAttribute("class", "chart-precipitation-tick");
+      percent.textContent = `${Math.round(i * 100 / 3)}%`;
+      svg.append(percent);
+    }
   }
-  const baseline = document.createElementNS(ns, "line");
-  baseline.setAttribute("x1", axisLeft);
-  baseline.setAttribute("x2", axisRight);
-  baseline.setAttribute("y1", baselineY);
-  baseline.setAttribute("y2", baselineY);
-  baseline.setAttribute("stroke", "currentColor");
-  baseline.setAttribute("stroke-opacity", "0.25");
-  if (has("precipitation_probability")) svg.append(baseline);
-  const rain = document.createElementNS(ns, "g"),
-    drop = document.createElementNS(ns, "path");
-  rain.setAttribute("role", "img");
-  rain.setAttribute("transform", `translate(0 ${baselineY - 194.5})`);
-  if (!fitted) rain.setAttribute("tabindex", "0");
-  rain.setAttribute("aria-label", "Precipitation probability (%)");
-  rain.dataset.tooltip = "Precipitation probability (%)";
-  drop.setAttribute("d", "M 18 171 C 16 175 12 179 12 182 A 6 6 0 0 0 24 182 C 24 179 20 175 18 171 Z");
-  drop.setAttribute("fill", "#3b82f6");
-  rain.append(drop);
-  if (has("precipitation_probability")) svg.append(rain);
-  for (const [key, color] of series) {
+  if (precip) {
+    const rain = document.createElementNS(ns, "g"),
+      drop = document.createElementNS(ns, "path");
+    rain.setAttribute("role", "img");
+    rain.setAttribute("class", "chart-precipitation-unit");
+    rain.setAttribute("transform", `translate(${axisRight + 4} 2)`);
+    if (!fitted) rain.setAttribute("tabindex", "0");
+    rain.setAttribute("aria-label", "Precipitation probability (%)");
+    rain.dataset.tooltip = "Precipitation probability (%)";
+    drop.setAttribute("d", "M 6 0 C 4 4 0 8 0 11 A 6 6 0 0 0 12 11 C 12 8 8 4 6 0 Z");
+    drop.setAttribute("fill", precipColor);
+    rain.append(drop);
+    svg.append(rain);
+  }
+  const lines = [...series.map(([key, color]) => [key, color, y]),
+    ...(precip ? [["precipitation_probability", precipColor, py]] : [])];
+  for (const [key, color, scale] of lines) {
     const line = document.createElementNS(ns, "polyline");
     line.setAttribute(
       "points",
       readings
         .map((d, i) =>
           Number.isFinite(d[key])
-            ? `${x(i)},${y(d[key])}`
+            ? `${x(i)},${scale(d[key])}`
             : null,
         )
         .filter(Boolean)
@@ -164,31 +173,19 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
     line.setAttribute("stroke-width", "3");
     line.setAttribute("stroke-linejoin", "round");
     line.setAttribute("stroke-linecap", "round");
+    line.setAttribute("class", `chart-line chart-line-${key}`);
     svg.append(line);
     readings.forEach((reading, i) => {
       if (!Number.isFinite(reading[key])) return;
       const point = document.createElementNS(ns, "circle");
       point.setAttribute("cx", x(i));
-      point.setAttribute("cy", y(reading[key]));
+      point.setAttribute("cy", scale(reading[key]));
       point.setAttribute("r", fitted ? Math.min(3, spacing / 3) : 3);
       point.setAttribute("fill", color);
       svg.append(point);
     });
   }
   readings.forEach((d, i) => {
-    const bar = document.createElementNS(ns, "rect"),
-      barHeight = Math.min(rainHeight, Math.max(0, (d.precipitation_probability || 0) * rainHeight / 100));
-    bar.setAttribute("x", x(i) - rainWidth / 2);
-    bar.setAttribute("y", baselineY - barHeight);
-    bar.setAttribute("width", rainWidth);
-    bar.setAttribute("class", "chart-precipitation-bar");
-    // Keep the shoulders visible on narrow bars and on low, nonzero readings.
-    bar.setAttribute("rx", Math.min(2, rainWidth / 6, barHeight / 6));
-    bar.setAttribute("height", barHeight);
-    const probability = Number.isFinite(d.precipitation_probability) ? d.precipitation_probability : 0;
-    const color = probability >= 75 ? "#1d4ed8" : probability >= 50 ? "#3b82f6" : probability >= 20 ? "#60a5fa" : "#93c5fd";
-    bar.setAttribute("fill", color);
-    if (has("precipitation_probability")) svg.append(bar);
     const dateField = hourly ? "time" : "date";
     const date = hourly ? formatWallTime(d.time, true) :
       new Date(`${d.date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });

@@ -21,6 +21,7 @@
   --range-warm: #ffbb6d;
   --chart-high: #ffc078;
   --chart-low: #67c9e9;
+  --chart-precip: #8b9cff;
 }
 * {
   box-sizing: border-box;
@@ -592,6 +593,9 @@ dialog fieldset label {
 .legend-low {
   color: var(--chart-low);
 }
+.legend-precip {
+  color: var(--chart-precip);
+}
 .city-row {
   cursor: grab;
   position: relative;
@@ -732,6 +736,7 @@ body.light.weather-page {
   --weather-scrim: rgba(238, 243, 248, 0.62);
   --chart-high: #9a4c00;
   --chart-low: #006580;
+  --chart-precip: #3949ab;
 }
 .tile:not(.weather-art) {
   background: var(--side);
