@@ -21,7 +21,7 @@ cities, and the stored API key. Firewall rules may need to allow the selected po
 networks. Restart the service after changing the file externally.
 
 On Windows, `start.bat`, `stop.bat`, and `restart.bat` manage a background server for
-the localhost dashboard. `uv run python -m dweather.server` also works, and `stop.bat`
+myDash. `uv run python -m dweather.server` also works, and `stop.bat`
 can stop that instance. The stop command requires the per-instance local control token
 and will not kill a process merely because it owns the port. `DWEATHER_PORT` overrides
 the default 8766; use the same value for each control command. If the port is occupied by
