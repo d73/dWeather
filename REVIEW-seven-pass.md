@@ -8,3 +8,6 @@
 
 ## 3. Object design
 - Important · dweather/cache.py:96. A deeply nested cache entry raised RecursionError and blocked refresh. Centralized decoding for both operations, keeping other I/O errors visible to writers. All 23 data tests passed.
+
+## 4. Overall quality
+- Pre-existing · dweather/cache.py:108. Dynamic data still needs runtime shape checks despite a clean package Pyright result. Keep rejecting non-object and unknown-version records before accessing timestamps.
