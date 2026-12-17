@@ -14,3 +14,6 @@
 
 ## 5. Risk checks
 - Important · dweather/visual_crossing.py:92 and dweather/cache.py:205. A credential change between the generation check and failure insertion could reapply a 15-minute backoff. Protect comparison and insertion with the same lock as invalidation. Test rejects stale generations and accepts current ones.
+
+## 6. Bugs and coverage
+- Pre-existing · pyproject.toml:29. Default pytest selection omits integration coverage. Run it separately. Reviewed the concurrent config snapshot, chart, browser fixture and server test edits together and left them with Codex2. Keep uv.lock and the cache migration test at tests/test_data.py:103.
