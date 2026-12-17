@@ -290,6 +290,15 @@ class ServerTests(unittest.TestCase):
         os.utime(replacement, ns=(stat.st_atime_ns, stat.st_mtime_ns))
         os.replace(replacement, path)
 
+    def test_same_tick_in_place_config_edit(self):
+        path = self.root / "config.json"
+        path.write_text('{"idle_shutdown_minutes":0}', encoding="utf-8")
+        stamp = path.stat().st_mtime_ns
+        self.assertEqual(server.idle_timeout_seconds(path), 0)
+        path.write_text('{"idle_shutdown_minutes":5}', encoding="utf-8")
+        os.utime(path, ns=(stamp, stamp))
+        self.assertEqual(server.idle_timeout_seconds(path), 300)
+
     def test_config_cache_reads_once_and_detects_same_size_same_mtime_replacement(self):
         path = self.root / "config.json"
         save_config(path, Config(theme="dark", ignore_warning_words=["Wind"]))

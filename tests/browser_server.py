@@ -38,6 +38,9 @@ def main() -> None:
 
     from dweather import server
 
+    if os.environ.get("DWEATHER_TEST_BUILTIN_LAYOUT") == "1":
+        # The legacy resize handles are intentionally hidden for custom profiles.
+        server.discover_project_profiles = lambda _root: []
     capture_toasts(server.ROOT)
     visual_crossing.urlopen = reject_provider_request
     server.launch_tile_action = lambda _action, _port: False

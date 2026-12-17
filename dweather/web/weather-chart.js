@@ -144,7 +144,7 @@ function drawWeatherChart(target, { readings, units, fields, hourly, series, wid
       drop = document.createElementNS(ns, "path");
     rain.setAttribute("role", "img");
     rain.setAttribute("class", "chart-precipitation-unit");
-    rain.setAttribute("transform", `translate(${axisRight + 4} 2)`);
+    rain.setAttribute("transform", `translate(${axisRight + 4} 1) scale(0.85)`);
     if (!fitted) rain.setAttribute("tabindex", "0");
     rain.setAttribute("aria-label", "Precipitation probability (%)");
     rain.dataset.tooltip = "Precipitation probability (%)";
