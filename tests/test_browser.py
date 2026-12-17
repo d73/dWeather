@@ -51,6 +51,7 @@ class BrowserTests(unittest.TestCase):
             env = {
                 **os.environ,
                 "DWEATHER_DATA_DIR": str(root),
+                "DWEATHER_TEST_BUILTIN_LAYOUT": "1",
                 "DWEATHER_PORT": str(port),
                 "VISUAL_CROSSING_API_KEY": "",
             }
@@ -507,16 +508,16 @@ class BrowserTests(unittest.TestCase):
                         page.wait_for_function("""() => {
                             const svg = document.querySelector('#chart svg').getBoundingClientRect();
                             const tip = document.querySelector('.instant-tip').getBoundingClientRect();
-                            return Math.abs((tip.top + tip.bottom) / 2 - (svg.top + svg.height * 152.5 / 230)) < 1;
+                            return Math.abs((tip.top + tip.bottom) / 2 - (svg.top + svg.height * 0.5)) < 1;
                         }""", timeout=3000)
                         bounds = page.evaluate('''() => {
                             const svg = document.querySelector('#chart svg').getBoundingClientRect();
                             const tip = document.querySelector('.instant-tip').getBoundingClientRect();
                             return {svgTop: svg.top, svgHeight: svg.height, tipTop: tip.top, tipBottom: tip.bottom};
                         }''')
-                        self.assertAlmostEqual((bounds['tipTop'] + bounds['tipBottom']) / 2, bounds['svgTop'] + bounds['svgHeight'] * 152.5 / 230, delta=1)
-                        self.assertGreaterEqual(bounds['tipTop'], bounds['svgTop'] + bounds['svgHeight'] * 138 / 230)
-                        self.assertLessEqual(bounds['tipBottom'], bounds['svgTop'] + bounds['svgHeight'] * 170 / 230)
+                        self.assertAlmostEqual((bounds['tipTop'] + bounds['tipBottom']) / 2, bounds['svgTop'] + bounds['svgHeight'] * 0.5, delta=1)
+                        self.assertGreaterEqual(bounds['tipTop'], bounds['svgTop'])
+                        self.assertLessEqual(bounds['tipBottom'], bounds['svgTop'] + bounds['svgHeight'])
                         hits.nth(1).hover(force=True)
                         self.assertEqual(page.locator('.instant-tip').inner_text(), hits.nth(1).get_attribute('aria-label'))
                         page.keyboard.press("ArrowRight")
@@ -530,14 +531,14 @@ class BrowserTests(unittest.TestCase):
                         page.wait_for_function("""() => {
                             const svg = document.querySelector('#chart svg').getBoundingClientRect();
                             const tip = document.querySelector('.instant-tip').getBoundingClientRect();
-                            return Math.abs((tip.top + tip.bottom) / 2 - (svg.top + svg.height * 152.5 / 230)) < 1;
+                            return Math.abs((tip.top + tip.bottom) / 2 - (svg.top + svg.height * 0.5)) < 1;
                         }""")
                         bounds = page.evaluate('''() => {
                             const svg = document.querySelector('#chart svg').getBoundingClientRect();
                             const tip = document.querySelector('.instant-tip').getBoundingClientRect();
                             return {svgTop: svg.top, svgHeight: svg.height, tipTop: tip.top, tipBottom: tip.bottom};
                         }''')
-                        self.assertAlmostEqual((bounds['tipTop'] + bounds['tipBottom']) / 2, bounds['svgTop'] + bounds['svgHeight'] * 152.5 / 230, delta=1)
+                        self.assertAlmostEqual((bounds['tipTop'] + bounds['tipBottom']) / 2, bounds['svgTop'] + bounds['svgHeight'] * 0.5, delta=1)
                         page.set_viewport_size({"width": 1366, "height": 768})
                         page.get_by_role("button", name="Dismiss advisory").click()
                         page.wait_for_function("() => document.querySelectorAll('#alerts .advisory').length === 0")

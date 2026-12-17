@@ -193,12 +193,17 @@ def read_config_snapshot(path: Path) -> ConfigSnapshot:
             with path.open(encoding="utf-8") as source:
                 opened = os.fstat(source.fileno())
                 try:
-                    snapshot = _decode_snapshot(json.load(source), opened.st_mtime_ns)
+                    data = json.load(source)
+                    snapshot = _decode_snapshot(data, opened.st_mtime_ns)
                 except ValueError:
+                    data = None
                     snapshot = _decode_snapshot(None, opened.st_mtime_ns)
                 unchanged = file_stamp(opened) == file_stamp(os.fstat(source.fileno()))
             _cached_snapshot = None
-            if unchanged and file_identity(opened) == stamp[:4]:
+            # Older writers edit unversioned files in place, sometimes within a single
+            # filesystem tick. Current settings are published by atomic replacement.
+            legacy = isinstance(data, dict) and data.get("version", 0) == 0
+            if not legacy and unchanged and file_identity(opened) == stamp[:4]:
                 # Windows can report different ctimes for a handle and its path.
                 with contextlib.suppress(OSError):
                     if stamp == file_stamp(path.stat()):
