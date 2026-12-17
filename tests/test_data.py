@@ -67,6 +67,15 @@ class DataTests(unittest.TestCase):
             cache.clear()
             self.assertIsNone(cache.get("x"))
 
+    def test_cache_recovers_from_decoder_limits(self):
+        with TemporaryDirectory() as directory:
+            cache = Cache(Path(directory))
+            for raw in ("[" * 3000 + "]" * 3000, "9" * 5000):
+                cache._path("x").write_text(raw, encoding="utf-8")
+                self.assertIsNone(cache.get("x"))
+                cache.put("x", {"ok": True})
+                self.assertEqual(cache.get("x").data, {"ok": True})
+
     def test_corrupt_cache_can_be_refreshed(self):
         with TemporaryDirectory() as directory:
             cache = Cache(Path(directory))

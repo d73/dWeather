@@ -93,9 +93,19 @@ class Cache:
         return CacheEntry(entry.data, entry.updated_at, stale, entry.error)
 
     @staticmethod
+    def _payload(path: Path) -> dict | None:
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError, RecursionError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    @staticmethod
     def _read(path: Path) -> CacheEntry | None:
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = Cache._payload(path)
+            if payload is None:
+                return None
             if type(payload.get("version", 0)) is not int or payload.get("version", 0) not in {0, 1}:
                 return None
             updated = float(payload["updated_at"])
@@ -122,10 +132,7 @@ class Cache:
             path, file_identity(current), current.st_ctime_ns
         ):
             self._validated_files.pop(key, None)
-            try:
-                existing = json.loads(path.read_text(encoding="utf-8"))
-            except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
-                existing = None
+            existing = self._payload(path)
             if isinstance(existing, dict) and type(existing.get("version")) is int and existing["version"] > 1:
                 raise ValueError("Cache was created by a newer dWeather version")
             if isinstance(existing, dict) and existing.get("version", 0) == 0:

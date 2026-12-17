@@ -5,3 +5,6 @@
 
 ## 2. Repetition and reuse
 - Pre-existing · dweather/cache.py:98,126. The two JSON readers handle different exceptions. Share one loader so reads and replacement checks agree about unreadable records.
+
+## 3. Object design
+- Important · dweather/cache.py:96. A deeply nested cache entry raised RecursionError and blocked refresh. Centralized decoding for both operations, keeping other I/O errors visible to writers. All 23 data tests passed.
