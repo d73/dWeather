@@ -36,7 +36,7 @@ def configure_usage(root, *, credential_key=None):
         if isinstance(handler, logging.StreamHandler) and isinstance(handler.stream, RollingLog) and (
             handler.stream.path in (logs / "usage.log", root / "usage.log")
         ):
-            if credential_key is not None:
+            if credential_key is not None and isinstance(handler.formatter, UsageFormatter):
                 handler.formatter.credential_key = credential_key
             return handler
     path, previous_path = prepare_usage_log(root)

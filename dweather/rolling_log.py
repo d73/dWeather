@@ -70,7 +70,7 @@ class RollingLog(io.TextIOBase):
         # rename leaves a recoverable source even if compression is interrupted.
         if active is not None and active.st_size and (
             active.st_size + len(text.replace("\n", os.linesep).encode(self.encoding)) >= LOG_MAX_BYTES
-            or now - started >= WEEK_SECONDS
+            or (started is not None and now - started >= WEEK_SECONDS)
         ):
             self.archive_dir.mkdir(exist_ok=True)
             pending = self.archive_dir / f"{self.path.name}.{int(now)}.{uuid4().hex}.pending"

@@ -75,7 +75,7 @@ class Worker:
         self.thread = threading.Thread(target=self._run, name="dweather-refresh", daemon=True)
 
     def _run(self):
-        mutex = None
+        mutex = kernel = None
         try:
             if os.name == "nt":
                 import ctypes
@@ -129,7 +129,7 @@ class Worker:
             self.error_code = "E_BACKGROUND_START"
             log.exception("Background worker could not start")
         finally:
-            if mutex:
+            if mutex and kernel is not None:
                 kernel.CloseHandle(mutex)
 
     def start(self):

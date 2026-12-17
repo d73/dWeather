@@ -146,7 +146,7 @@ def saved_names(cities) -> dict[str, str]:
 def medium_name(city, cities, labels=None) -> str:
     """Use a city-only US label when it is unique among saved cities."""
     labels = labels if labels is not None else saved_names(cities)
-    fallback = labels.get(city.id, city.name)
+    fallback = labels.get(city.id) or city.name
     parts = [part.strip() for part in city.name.split(",")]
     already_short_us = len(parts) == 2 and parts[1].upper() in CODES
     if short_name(city.name) == city.name and not already_short_us:

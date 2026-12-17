@@ -67,6 +67,19 @@ class DataTests(unittest.TestCase):
             cache.clear()
             self.assertIsNone(cache.get("x"))
 
+    def test_corrupt_cache_can_be_refreshed(self):
+        with TemporaryDirectory() as directory:
+            cache = Cache(Path(directory))
+            path = cache._path("x")
+            for stamp in ("NaN", "Infinity", 10**400):
+                path.write_text(json.dumps({"updated_at": stamp, "data": {}}), encoding="utf-8")
+                self.assertIsNone(cache.get("x"))
+            path.write_bytes(b"\xff")
+            cache.put("x", {"fresh": True})
+            self.assertEqual(cache.get("x").data, {"fresh": True})
+            with self.assertRaises(ValueError):
+                cache.put("x", {}, now=float("nan"))
+
     def test_cache_preserves_legacy_backup_and_rejects_newer_versions(self):
         with TemporaryDirectory() as directory:
             cache = Cache(Path(directory))

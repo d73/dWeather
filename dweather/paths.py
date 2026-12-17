@@ -117,7 +117,8 @@ def prepare_credentials(root: Path) -> None:
                 if migrated:
                     LOG.warning("storage.credentials_legacy_after_migration path=%s", target)
                     return
-                if not _publish_legacy_credential(first, target, stamps[first]):
+                stamp = stamps[first]
+                if stamp is None or not _publish_legacy_credential(first, target, stamp):
                     raise OSError("Credential destination changed during migration")
                 LOG.info("storage.migrated source=%s destination=%s", first, target)
             if not migrated:

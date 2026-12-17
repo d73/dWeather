@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import json
+import math
 import shutil
 import threading
 import time
@@ -98,14 +99,20 @@ class Cache:
             if type(payload.get("version", 0)) is not int or payload.get("version", 0) not in {0, 1}:
                 return None
             updated = float(payload["updated_at"])
-            if updated < 0:
+            if not math.isfinite(updated) or updated < 0:
                 return None
             return CacheEntry(payload["data"], updated, False)
-        except (ValueError, TypeError, KeyError, AttributeError):
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             return None
 
     def put(self, key: str, data: Any, now: float | None = None) -> CacheEntry:
         updated = time.time() if now is None else now
+        if not math.isfinite(updated) or updated < 0:
+            raise ValueError("Invalid cache timestamp")
+        with self._disk_lock:
+            return self._put_locked(key, data, updated)
+
+    def _put_locked(self, key: str, data: Any, updated: float) -> CacheEntry:
         path = self._path(key).absolute()
         try:
             current = path.stat()
@@ -117,7 +124,7 @@ class Cache:
             self._validated_files.pop(key, None)
             try:
                 existing = json.loads(path.read_text(encoding="utf-8"))
-            except (FileNotFoundError, json.JSONDecodeError):
+            except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
                 existing = None
             if isinstance(existing, dict) and type(existing.get("version")) is int and existing["version"] > 1:
                 raise ValueError("Cache was created by a newer dWeather version")
@@ -127,9 +134,8 @@ class Cache:
                     shutil.copy2(path, backup)
         path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps({"version": 1, "updated_at": updated, "data": data})
-        with self._disk_lock:
-            written = atomic_write(path, text)
-            self._normalized.pop(key, None)
+        written = atomic_write(path, text)
+        self._normalized.pop(key, None)
         self._validated_files.pop(key, None)
         # Rename can change ctime. Learn the new ctime only if our file is still at the target.
         with contextlib.suppress(OSError):
@@ -182,8 +188,8 @@ class Cache:
 
     def clear(self) -> None:
         self.failures.clear()
-        self._validated_files.clear()
         with self._disk_lock:
+            self._validated_files.clear()
             self._normalized.clear()
             if self.directory.exists():
                 for path in self.directory.glob("*.json*"):

@@ -149,6 +149,8 @@ def city_is_day(timezone_name: str | None, days: Sequence, *, now: datetime | No
         sunrise_epoch, sunset_epoch = min(epochs, key=lambda x: abs(timestamp - (x[0] + x[1]) / 2))
         if abs(timestamp - (sunrise_epoch + sunset_epoch) / 2) <= 18 * 3600:
             return sunrise_epoch <= timestamp < sunset_epoch
+    if not timezone_name:
+        return None
     try:
         local = moment.astimezone(ZoneInfo(timezone_name))
         day = next(d for d in days if d.date == local.date().isoformat())

@@ -13,6 +13,7 @@ import secrets
 import sys
 import threading
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from datetime import date, datetime
@@ -227,7 +228,7 @@ async def maintain_storage():
 
 
 @asynccontextmanager
-async def lifespan(_app):
+async def lifespan(_app) -> AsyncIterator[None]:
     global background_worker, control_token, control_path
     configure_usage(ROOT, credential_key=lambda: credentials.key)
     prepare_data(ROOT)

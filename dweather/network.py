@@ -27,5 +27,6 @@ def _lan_addresses(_time_bucket: int) -> tuple[str, ...]:
     except OSError:
         return ()
     return tuple(sorted(
-        address for address in addresses if trusted_address(address) and not address.startswith("127.")
+        address for address in addresses if isinstance(address, str) and trusted_address(address)
+        and not address.startswith("127.")
     ))
