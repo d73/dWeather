@@ -50,6 +50,16 @@ class DataTests(unittest.TestCase):
             self.assertEqual((config.theme, config.refresh_minutes), ("dark", 30))
             self.assertFalse(path.with_name("config.json.bad").exists())
 
+    def test_old_request_cannot_restore_failure_after_key_change(self):
+        with TemporaryDirectory() as directory:
+            cache = Cache(Path(directory))
+            generation = cache.credential_generation
+            cache.credentials_changed()
+            cache.record_failure("x", generation, 123, "HTTP 401")
+            self.assertNotIn("x", cache.failures)
+            cache.record_failure("x", cache.credential_generation, 123, "offline")
+            self.assertEqual(cache.failures["x"], (123, "offline"))
+
     def test_cache_expiry_and_stale_fallback(self):
         with TemporaryDirectory() as directory:
             cache = Cache(Path(directory), ttl_seconds=60)

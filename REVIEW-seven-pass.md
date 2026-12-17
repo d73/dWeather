@@ -11,3 +11,6 @@
 
 ## 4. Overall quality
 - Pre-existing · dweather/cache.py:108. Dynamic data still needs runtime shape checks despite a clean package Pyright result. Keep rejecting non-object and unknown-version records before accessing timestamps.
+
+## 5. Risk checks
+- Important · dweather/visual_crossing.py:92 and dweather/cache.py:205. A credential change between the generation check and failure insertion could reapply a 15-minute backoff. Protect comparison and insertion with the same lock as invalidation. Test rejects stale generations and accepts current ones.

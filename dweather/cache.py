@@ -202,6 +202,12 @@ class Cache:
                 for path in self.directory.glob("*.json*"):
                     path.unlink()
 
+    def record_failure(self, key: str, generation: int, until: float, error: str) -> None:
+        with self._locks_guard:
+            if generation == self.credential_generation:
+                self.failures[key] = (until, error)
+
     def credentials_changed(self) -> None:
-        self.credential_generation += 1
-        self.failures.clear()
+        with self._locks_guard:
+            self.credential_generation += 1
+            self.failures.clear()

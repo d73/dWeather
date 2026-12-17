@@ -89,8 +89,7 @@ def _cached_request(location, units, cache, cache_key, force, api_key, fetch, tt
     except (RuntimeError, ValueError, TypeError, OSError) as exc:
         error = str(exc) if isinstance(exc, (RuntimeError, ValueError)) else "Weather service is unavailable"
         delay = 900 if "HTTP 401" in error or "HTTP 403" in error else 60
-        if generation == cache.credential_generation:
-            cache.failures[cache_key] = (time.monotonic() + delay, error)
+        cache.record_failure(cache_key, generation, time.monotonic() + delay, error)
         if existing:
             return CacheEntry(existing.data, existing.updated_at, True, error)
         raise
