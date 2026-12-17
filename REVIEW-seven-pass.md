@@ -20,3 +20,6 @@
 
 ### Phase 6 verification
 - Important · dweather/web/weather-chart.js:147 and tests/test_browser.py:494. Reproduced precipitation marker overlap. Integrated Codex2 commit 1d18153 after checking its five files. The chart test passed with that revision. Restoring the isolated test environment also resolved the control script test at tests/test_startup.py:35.
+
+## 7. Hardening
+- Important · dweather/cache.py:205. Keep generation invalidation and failure insertion serialized. Retain malformed disk, legacy and future-version tests. Then keep the chart and startup checks in Windows CI. Combined pytest including integration passed 208 tests with 6 skips and 223 subtests. Package Pyright and production Ruff passed. The installed TestClient reports an HTTP dependency deprecation.
