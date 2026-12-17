@@ -17,3 +17,6 @@
 
 ## 6. Bugs and coverage
 - Pre-existing · pyproject.toml:29. Default pytest selection omits integration coverage. Run it separately. Reviewed the concurrent config snapshot, chart, browser fixture and server test edits together and left them with Codex2. Keep uv.lock and the cache migration test at tests/test_data.py:103.
+
+### Phase 6 verification
+- Important · dweather/web/weather-chart.js:147 and tests/test_browser.py:494. Reproduced precipitation marker overlap. Integrated Codex2 commit 1d18153 after checking its five files. The chart test passed with that revision. Restoring the isolated test environment also resolved the control script test at tests/test_startup.py:35.
